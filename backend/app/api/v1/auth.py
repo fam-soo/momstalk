@@ -363,7 +363,7 @@ async def kakao_login(
     await RateLimit.login(request)
     try:
         access_token, refresh_token, _user = await social_auth_service.kakao_login(
-            req.kakao_access_token, service_db
+            req.kakao_access_token, service_db, request
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

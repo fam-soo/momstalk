@@ -9,10 +9,12 @@ from datetime import datetime
 
 import httpx
 
+from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.core.rate_limit import RateLimit
 from app.core.security import make_anon_id, create_access_token, create_refresh_token
 from app.models.service_models import User
 from app.services.auth_service import _random_anon_nickname as _random_nickname
@@ -37,6 +39,7 @@ async def _fetch_kakao_profile(kakao_access_token: str) -> dict:
 async def kakao_login(
     kakao_access_token: str,
     service_db: AsyncSession,
+    request: Request | None = None,
 ) -> tuple[str, str, User]:
     """
     카카오 AccessToken → JWT(access, refresh) 반환.
@@ -51,6 +54,11 @@ async def kakao_login(
     raw_kakao_id = profile["kakao_id"]
 
     if not user:
+        # 신규 계정 생성 경로만 별도로 더 타이트하게 제한한다(재로그인 폭주와
+        # 분리 — RateLimit.login 참고). request가 없는 호출부(레거시/테스트)는
+        # 건너뛴다.
+        if request is not None:
+            await RateLimit.signup(request)
         # 카카오 버튼 연타, 느린 네트워크로 인한 클라이언트 재시도, 여러 탭에서
         # 동시 로그인 등으로 같은 anon_id에 대해 두 요청이 동시에 들어오면
         # 두 번째 INSERT가 UNIQUE 제약(anon_id)을 위반해 처리되지 않은

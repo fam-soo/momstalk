@@ -53,6 +53,14 @@ async def _check(key: str, limit: int, window_sec: int, request: Optional[Reques
 
     count = results[2]
     if count > limit:
+        # 2026-08-15: 실제 시도 횟수보다 훨씬 적은데도 429가 발생한 사례가
+        # 있었다 — X-Forwarded-For 해석이 잘못돼 서로 다른 기기가 같은 키로
+        # 합산되고 있을 가능성을 의심 중. 원인 특정 전까지 재발 시 바로 조사할
+        # 수 있게 실제 카운트/키를 로그에 남긴다.
+        import logging
+        logging.getLogger("app.rate_limit").warning(
+            "rate limit exceeded: key=%s count=%d limit=%d window=%ds", key, count, limit, window_sec
+        )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=f"요청이 너무 많습니다. {window_sec}초 후 다시 시도해주세요.",
@@ -83,9 +91,25 @@ class RateLimit:
 
     @staticmethod
     async def login(request: Request) -> None:
-        """로그인 시도: IP당 5분에 10회"""
+        """카카오 로그인 시도: IP당 5분에 30회.
+
+        비밀번호 대입이 불가능한 구조(카카오 OAuth로 이미 검증된 access
+        token만 받음)라 브루트포스 방어 목적은 크지 않다 — 원래 10회였는데
+        가구/사무실 공유 와이파이에서 계정 여러 개로 동시에 테스트만 해도
+        걸려서(2026-08-15) 완화했다. 대신 신규가입은 signup()으로 별도
+        타이트하게 제한한다."""
         ip = _client_ip(request)
-        await _check(f"rl:login:{ip}", limit=10, window_sec=300, request=request)
+        await _check(f"rl:login:{ip}", limit=30, window_sec=300, request=request)
+
+    @staticmethod
+    async def signup(request: Request) -> None:
+        """신규 계정 생성: IP당 1시간에 5회.
+
+        login()과 별도 키 — 재로그인 폭주는 완화했지만, 계정 대량 생성(어뷰징/
+        DB 오염) 경로는 계속 타이트하게 막는다. 정상적인 가구/사무실에서
+        1시간 내 신규 가입이 5명을 넘는 경우는 드물다."""
+        ip = _client_ip(request)
+        await _check(f"rl:signup:{ip}", limit=5, window_sec=3600, request=request)
 
     @staticmethod
     async def report(request: Request) -> None:
