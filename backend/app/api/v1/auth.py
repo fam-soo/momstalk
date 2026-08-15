@@ -284,6 +284,30 @@ async def update_nickname(
     return _user_profile_with_active_child(user)
 
 
+@router.get("/me/nickname/suggest")
+async def suggest_nickname(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """닉네임 변경 다이얼로그의 "랜덤 추천" 버튼용. 기존 유저와 겹치지 않는
+    닉네임이 나올 때까지 최대 10회 재시도(그래도 겹치면 마지막 후보를 그대로 반환 —
+    닉네임은 unique 제약이 없어 중복 자체가 오류는 아니고, 사용자 경험상
+    "남과 안 겹치는 걸 우선 보여준다" 정도의 배려).
+    """
+    from sqlalchemy import select as sa_select
+    from app.services.auth_service import _random_anon_nickname
+
+    nickname = _random_anon_nickname()
+    for _ in range(10):
+        exists = (await db.execute(
+            sa_select(User.id).where(User.nickname == nickname)
+        )).scalar_one_or_none()
+        if not exists:
+            break
+        nickname = _random_anon_nickname()
+    return {"nickname": nickname}
+
+
 @router.post("/me/fcm-token", status_code=status.HTTP_204_NO_CONTENT)
 async def register_fcm_token(
     body: dict,

@@ -846,11 +846,20 @@ async def recommend_academies(user: User, req: RecommendationRequest, db: AsyncS
         select(AcademyReview).where(
             AcademyReview.academy_id.in_(academy_ids),
             AcademyReview.is_hidden.isnot(True),
-        )
+        ).order_by(AcademyReview.created_at.desc())
     )).scalars().all()
 
     stats_by_academy: dict[int, dict] = {}
+    seen_author_per_academy: dict[int, set] = {}
     for r in review_rows:
+        # 같은 학원에 같은 작성자가 여러 건 남겨도 추천 통계엔 최신 1건만 반영
+        # (order_by desc라 먼저 만나는 게 최신) — 한 계정이 여러 후기를 남겨도
+        # 추천 점수가 과대평가되지 않게 하기 위함
+        seen = seen_author_per_academy.setdefault(r.academy_id, set())
+        if r.author_id in seen:
+            continue
+        seen.add(r.author_id)
+
         s = stats_by_academy.setdefault(r.academy_id, {
             "count": 0, "real_count": 0, "seed_count": 0,
             "ratings": [], "homework_levels": [], "teacher_styles": [],

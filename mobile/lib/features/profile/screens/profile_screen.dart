@@ -483,6 +483,7 @@ class _NicknameDialog extends ConsumerStatefulWidget {
 class _NicknameDialogState extends ConsumerState<_NicknameDialog> {
   late final TextEditingController _ctrl;
   bool _saving = false;
+  bool _suggesting = false;
 
   @override
   void initState() {
@@ -494,6 +495,23 @@ class _NicknameDialogState extends ConsumerState<_NicknameDialog> {
   void dispose() {
     _ctrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _suggest() async {
+    setState(() => _suggesting = true);
+    try {
+      final dio = ref.read(dioProvider);
+      final res = await dio.get('/auth/me/nickname/suggest');
+      final suggested = res.data['nickname'] as String?;
+      if (suggested != null && mounted) {
+        _ctrl.text = suggested;
+        _ctrl.selection = TextSelection.collapsed(offset: suggested.length);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('추천 실패: $e')));
+    } finally {
+      if (mounted) setState(() => _suggesting = false);
+    }
   }
 
   Future<void> _save() async {
@@ -516,10 +534,25 @@ class _NicknameDialogState extends ConsumerState<_NicknameDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('닉네임 변경'),
-      content: TextField(
-        controller: _ctrl,
-        autofocus: true,
-        decoration: const InputDecoration(labelText: '새 닉네임 (2~20자)'),
+      content: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _ctrl,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: '새 닉네임 (2~20자)'),
+            ),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: '랜덤 추천',
+            onPressed: _suggesting ? null : _suggest,
+            icon: _suggesting
+                ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.casino_outlined),
+          ),
+        ],
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
