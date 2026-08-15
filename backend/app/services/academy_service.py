@@ -1,4 +1,5 @@
 import json
+import re
 from collections import Counter
 from datetime import datetime
 from decimal import Decimal
@@ -147,6 +148,24 @@ _SUBJECT_KEYWORDS: dict[str, list[str]] = {
 }
 
 
+def _norm_name(s: str) -> str:
+    """검색/비교용 정규화: 공백 전부 제거. "즐거운 스케치"↔"즐거운스케치"처럼
+    띄어쓰기 차이로 검색이 안 되던 문제 대응(2026-08)."""
+    return re.sub(r"\s+", "", s)
+
+
+def _name_relevance_rank(query: str):
+    """검색어와 학원명의 일치도 랭크(작을수록 상위). 공백 차이는 무시하고 비교.
+    0=완전일치, 1=접두 일치, 2=포함(그 외 매칭)."""
+    norm_query = _norm_name(query)
+    norm_name_col = sa.func.replace(Academy.name, ' ', '')
+    return sa.case(
+        (norm_name_col.ilike(norm_query), 0),
+        (norm_name_col.ilike(f"{norm_query}%"), 1),
+        else_=2,
+    )
+
+
 def _detect_subjects_from_name(name: str) -> list[str]:
     """학원 이름에서 과목 키워드를 감지해 subject 목록 반환."""
     detected = []
@@ -172,14 +191,18 @@ async def search_academies(
     """DB 우선 검색 → 결과 없으면 NEIS API 조회 후 DB 캐싱."""
     filters = []
     if name:
+        # 띄어쓰기 차이(예: "즐거운 스케치" 검색어 "즐거운스케치")로 검색이
+        # 안 되던 문제 대응 — 학원명/검색어 양쪽 공백을 제거하고 비교한다.
+        norm_name_col = sa.func.replace(Academy.name, ' ', '')
+        norm_query = _norm_name(name)
         aliases = _expand_name_aliases(name)
         if aliases:
-            name_filters = [Academy.name.ilike(f"%{name}%")] + [
-                Academy.name.ilike(f"%{a}%") for a in aliases
+            name_filters = [norm_name_col.ilike(f"%{norm_query}%")] + [
+                norm_name_col.ilike(f"%{_norm_name(a)}%") for a in aliases
             ]
             filters.append(sa.or_(*name_filters))
         else:
-            filters.append(Academy.name.ilike(f"%{name}%"))
+            filters.append(norm_name_col.ilike(f"%{norm_query}%"))
     if regions:
         if len(regions) == 1:
             filters.append(Academy.region.ilike(f"%{regions[0]}%"))
@@ -245,20 +268,23 @@ async def search_academies(
         .scalar_subquery()
     )
 
+    # 이름 검색 시 일치도(완전일치 > 접두 > 포함)를 최우선 정렬 기준으로 둔다 —
+    # 그 다음은 기존 기준(숫자 시작 이름 뒤로, 후기/평점, 가나다) 그대로 유지.
+    order_by_clauses = (
+        [_name_relevance_rank(name).asc()] if name else []
+    ) + [
+        sa.case((Academy.name.op("~")(r"^[0-9]"), 1), else_=0).asc(),
+        Academy.review_count.desc(),
+        Academy.avg_rating.desc().nulls_last(),
+        Academy.name.asc(),
+    ]
+
     result = await db.execute(
         select(
             Academy,
             user_review_subq.label("user_review_count"),
             has_seed_subq.label("seed_count"),
-        ).where(*filters).order_by(
-            # 숫자로 시작하는 이름은 맨 뒤
-            sa.case((Academy.name.op("~")(r"^[0-9]"), 1), else_=0).asc(),
-            # 후기 많은 것, 별점 높은 것 우선
-            Academy.review_count.desc(),
-            Academy.avg_rating.desc().nulls_last(),
-            # 이름 가나다 순
-            Academy.name.asc(),
-        ).limit(limit or 10000)
+        ).where(*filters).order_by(*order_by_clauses).limit(limit or 10000)
     )
     rows = result.all()
     academies = [(academy, urc, sc) for academy, urc, sc in rows]
@@ -306,12 +332,7 @@ async def search_academies(
                 Academy,
                 user_review_subq.label("user_review_count"),
                 has_seed_subq.label("seed_count"),
-            ).where(*filters).order_by(
-                sa.case((Academy.name.op("~")(r"^[0-9]"), 1), else_=0).asc(),
-                Academy.review_count.desc(),
-                Academy.avg_rating.desc().nulls_last(),
-                Academy.name.asc(),
-            ).limit(10000)
+            ).where(*filters).order_by(*order_by_clauses).limit(10000)
         )
         academies = [(a, urc, sc) for a, urc, sc in result2.all()]
 
