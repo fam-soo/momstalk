@@ -46,6 +46,9 @@ async def kakao_login(
     신규 유저는 member_grade='lurker', auth_pending=False로 생성된다.
     """
     profile = await _fetch_kakao_profile(kakao_access_token)
+    # IP 기준 RateLimit.login()과 별개로 계정 자체를 기준으로도 제한한다 —
+    # CGNAT로 IP가 겹쳐도 이건 영향받지 않는다(RateLimit.kakao_account 참고).
+    await RateLimit.kakao_account(profile["kakao_id"])
     anon_id = make_anon_id(profile["kakao_id"])
 
     result = await service_db.execute(select(User).where(User.anon_id == anon_id))

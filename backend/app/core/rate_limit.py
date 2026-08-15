@@ -102,6 +102,17 @@ class RateLimit:
         await _check(f"rl:login:{ip}", limit=30, window_sec=300, request=request)
 
     @staticmethod
+    async def kakao_account(kakao_id: str) -> None:
+        """카카오 계정 ID당 5분에 10회.
+
+        IP 기준 login()과 별개로 둔다 — 국내 이동통신사 CGNAT 특성상 서로
+        무관한 여러 사용자가 같은 순간 같은 공인 IP를 공유하는 경우가
+        흔해서(2026-08-15, 실제 시도 2회인데 IP 제한에 걸린 사례), IP만으로는
+        "누가 진짜 반복 시도 중인지"를 정확히 못 가른다. kakao_id는 실제
+        계정을 정확히 식별하므로 CGNAT 영향을 받지 않는다."""
+        await _check(f"rl:kakao_acct:{kakao_id}", limit=10, window_sec=300)
+
+    @staticmethod
     async def signup(request: Request) -> None:
         """신규 계정 생성: IP당 1시간에 5회.
 
