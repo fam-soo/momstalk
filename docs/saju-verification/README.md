@@ -10,6 +10,7 @@
 | `drilldown.py` | 위 결과의 연대별 분포, KASI 입춘 시각 대조, 중복 행 | 위와 같음 |
 | `lunar_check.py` | sajupy 음력 불일치 구간이 중국력 때문인지 데이터 오류인지 확인 | 위와 같음 |
 | `full_check_manseryeok.py` | 자체 모듈 전수 대조(1962~2050 매일 2회 + 모든 절 경계) | 프로젝트 venv |
+| `simulate_ruleset_v1.py` | 규칙표 v1 초안의 기준값 보정 시뮬레이션(가상 생년월일 2006~2025) | 프로젝트 venv |
 | `results/` | 위 스크립트 실행 결과(JSON·CSV) | - |
 
 sajupy는 프로젝트 의존성이 아니므로 sajupy 관련 스크립트는 프로젝트와 분리된 venv에서 실행한다.
