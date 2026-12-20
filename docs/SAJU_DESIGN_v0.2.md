@@ -278,10 +278,10 @@
 
 ## 12. 1차 개발 순서
 
-1. 개인정보처리방침·동의 문구 초안 작성(명식 성격, 국외 이전) → 가능하면 법률 자문
+1. 개인정보처리방침·동의 문구 초안 작성(명식 성격, 국외 이전) → 가능하면 법률 자문 — 초안: [SAJU_CONSENT_DRAFT.md](SAJU_CONSENT_DRAFT.md)
 2. ~~sajupy 50건 대조 검증~~ 완료(불합격) → ~~자체 계산 모듈~~ 구현 완료(`app/services/saju/manseryeok.py`, 테스트 `tests/test_saju_manseryeok.py`)
 3. 규칙표 v1(십성 강약 판정 + 성향·힌트 매핑) 작성 → 명리 전문가 검수 — 초안: [SAJU_RULESET_v1.md](SAJU_RULESET_v1.md)
-4. 예시 화면(HTML): 성향 노트 화면, 설문 힌트 칩 → 승인
+4. 예시 화면(HTML): 성향 노트 화면, 설문 힌트 칩 → 승인 — 초안: 디자인 캔버스(소개·입력/동의·결과·설문 힌트 4화면, [HANDOFF.md](HANDOFF.md) 링크 참고)
 5. 백엔드: 모델 + Alembic 0045, saju 모듈·라우터, pytest(계산 결정성, 원본 미저장, 타인 자녀 접근 차단, 삭제·CASCADE, 기존 추천 요청 하위 호환)
 6. Flutter: 성향 노트 화면, 설문 힌트 칩, 결과 근거 표시
 7. AI 상세 해설 + 후기 해금
