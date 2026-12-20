@@ -9,12 +9,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.service_models import ChildSajuProfile, User, UserChild
-from app.schemas.saju import SajuHint, SajuPillars, SajuProfileCreate, SajuProfileResponse, SajuTrait
-from app.services.saju.manseryeok import BirthInput, Pillars, calculate_pillars
-from app.services.saju.ruleset import Analysis, Trait, analyze, load_rule_set, trait_view
+from app.schemas.saju import SajuCareer, SajuHint, SajuPillars, SajuProfileCreate, SajuProfileResponse, SajuTrait
+from app.services.saju.manseryeok import BirthInput, Pillars, calculate_pillars, to_solar_date
+from app.services.saju.ruleset import Analysis, Trait, analyze, career_view, load_rule_set, trait_view
 
 CONSENT_VERSION = "saju-consent-v1-draft"  # docs/SAJU_CONSENT_DRAFT.md. 문구가 바뀌면 올린다
 _KST = timezone(timedelta(hours=9))
+# 법률 검토 A3: 14세 이상은 법정대리인 동의 특례 대상이 아니므로, 확인 전까지 만 14세 미만만 등록받는다
+AGE_LIMIT_YEARS = 14
+AGE_LIMIT_MESSAGE = "성향 노트는 만 14세 미만 자녀만 만들 수 있어요."
 
 
 def kst_today() -> date:
@@ -26,16 +29,27 @@ async def get_owned_child(db: AsyncSession, user: User, child_id: int) -> UserCh
     return result.scalar_one_or_none()
 
 
-def calculate(req: SajuProfileCreate) -> Pillars:
-    """ManseryeokError(입력값 미포함 메시지)는 호출부에서 422로 바꾼다."""
-    birth = BirthInput(
+def _birth_input(req: SajuProfileCreate) -> BirthInput:
+    return BirthInput(
         year=req.year, month=req.month, day=req.day,
         is_lunar=req.is_lunar, is_leap_month=req.is_leap_month,
         hour=req.hour, minute=req.minute,
         time_period=req.time_period if req.time_period in ("am", "pm") else None,
         province=req.province,
     )
-    return calculate_pillars(birth, not_after=kst_today())
+
+
+def calculate(req: SajuProfileCreate) -> Pillars:
+    """ManseryeokError(입력값 미포함 메시지)는 호출부에서 422로 바꾼다."""
+    return calculate_pillars(_birth_input(req), not_after=kst_today())
+
+
+def is_under_age_limit(req: SajuProfileCreate, today: date | None = None) -> bool:
+    """만 나이(양력 생일 기준)가 AGE_LIMIT_YEARS 미만이면 True. calculate()가 통과한 입력에만 호출한다."""
+    birth = to_solar_date(_birth_input(req))
+    today = today or kst_today()
+    age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
+    return age < AGE_LIMIT_YEARS
 
 
 async def save_profile(db: AsyncSession, child_id: int, pillars: Pillars, analysis: Analysis) -> ChildSajuProfile:
@@ -109,7 +123,14 @@ def to_response(profile: ChildSajuProfile) -> SajuProfileResponse:
         year_month_candidates=profile.year_month_candidates or [],
         five_elements=profile.five_elements,
         traits=traits,
-        survey_hints=[SajuHint(field=h["field"], value=h["value"]) for h in profile.survey_hints],
+        survey_hints=[
+            SajuHint(field=h["field"], value=h["value"],
+                     display_text=rules.get("hint_display_text", {}).get(h["field"], {}).get(h["value"]))
+            for h in profile.survey_hints
+        ],
+        career=[SajuCareer(**career_view(Trait(t["ten_god"], t["role"], t["share"], tuple(t["rule_ids"])), rules))
+                for t in profile.trait_candidates],
+        career_notice=rules["career"]["notice"],
         message=None if traits else rules["messages"]["no_common_trait"],
         has_detail=profile.detail_text is not None,
         disclaimer=rules["messages"]["disclaimer"],

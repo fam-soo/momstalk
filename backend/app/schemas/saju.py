@@ -44,9 +44,27 @@ class SajuTrait(BaseModel):
     evidence: str
 
 
+class SajuLearningStyle(BaseModel):
+    type: Literal["advance", "deep", "steady"]
+    label: str
+    text: str
+
+
+class SajuCareer(BaseModel):
+    ten_god: str
+    plain_name: str
+    role: Literal["primary", "secondary"]
+    job_groups: list[str]
+    subjects: list[str]
+    learning_style: SajuLearningStyle
+    evidence_type: str
+    source_ref: Optional[str] = None
+
+
 class SajuHint(BaseModel):
     field: Literal["management_need", "desired_style", "goals"]
-    value: str
+    value: str  # 설문 선택값(그대로 저장·전송)
+    display_text: Optional[str] = None  # 화면 표시용 순화 문구(규칙표 H-1). 없으면 value를 보여 준다
 
 
 class SajuProfileResponse(BaseModel):
@@ -57,6 +75,8 @@ class SajuProfileResponse(BaseModel):
     five_elements: Optional[dict[str, int]]
     traits: list[SajuTrait]
     survey_hints: list[SajuHint]
+    career: list[SajuCareer] = []  # 진로 참고. 저장된 성향에서 계산(DB 저장 없음)
+    career_notice: Optional[str] = None
     message: Optional[str] = None  # 성향을 정하지 못했을 때 안내
     has_detail: bool
     disclaimer: str

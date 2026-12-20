@@ -107,10 +107,28 @@ def trait_view(trait: Trait, rules: dict | None = None) -> dict:
     }
 
 
+def career_view(trait: Trait, rules: dict | None = None) -> dict:
+    """진로 참고(직업군·과목·학습 방식). 직업은 전통 해석, 과목·학습 방식은 자체 설계(근거 없음)."""
+    rules = rules or load_rule_set()
+    c = rules["career"]["by_ten_god"][trait.ten_god]
+    ls = c["learning_style"]
+    return {
+        "ten_god": trait.ten_god,
+        "plain_name": rules["plain_names"][trait.ten_god],
+        "role": trait.role,
+        "job_groups": list(c["job_groups"]),
+        "subjects": list(c["subjects"]),
+        "learning_style": {"type": ls["type"], "label": ls["label"], "text": ls["text"]},
+        "evidence_type": f"직업군: {c['evidence_type_jobs']} · 과목·학습 방식: {c['evidence_type_other']}",
+        "source_ref": c["source_ref"],
+    }
+
+
 def find_banned_expressions(text: str, rules: dict | None = None) -> list[str]:
     """P-1~3 금지 표현이 들어 있는지 찾는다. AI 문장은 비어 있는 목록일 때만 보여준다."""
     rules = rules or load_rule_set()
-    return [w for w in rules["banned_expressions"] if w in text]
+    lowered = text.lower()  # IQ·ADHD 같은 영문은 대소문자 무시
+    return [w for w in rules["banned_expressions"] if w.lower() in lowered]
 
 
 # ---------- 내부 계산 ----------
@@ -135,11 +153,16 @@ def _shares(chart: dict, rules: dict) -> dict[str, float]:
 
 
 def _gyeok(chart: dict, rules: dict) -> tuple[str, str]:
-    """GK-1~2: 월지 지장간 중 천간(연·월·시간)에 드러난 것(본기>중기>여기), 없으면 월지 본기."""
+    """GK-1~2: 월지 지장간 중 천간(연·월·시간)에 드러난 것(본기>중기>여기), 없으면 월지 본기.
+
+    왕지(子·卯·酉)의 여기는 투출 후보에서 뺀다(검수 GK-1, 소수 견해 배제). 점수(SC)에는 그대로 쓴다.
+    """
     day_stem = chart["day"][0]
     shown = {chart[pos][0] for pos in ("year", "month", "hour") if chart.get(pos)}
-    hidden = rules["hidden_stems"][chart["month"][1]]
-    for stem, _ in reversed(hidden):
+    branch = chart["month"][1]
+    hidden = rules["hidden_stems"][branch]
+    candidates = hidden[1:] if branch in rules.get("gyeok_exclude_residual", ()) else hidden
+    for stem, _ in reversed(candidates):
         if stem in shown:
             return ten_god(day_stem, stem), "GK-1"
     return ten_god(day_stem, hidden[-1][0]), "GK-2"

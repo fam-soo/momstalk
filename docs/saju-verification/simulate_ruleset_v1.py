@@ -58,11 +58,15 @@ def score(p: dict) -> dict[str, float]:  # SC-1~3
     return {k: v / total for k, v in s.items()}
 
 
+GYEOK_EXCLUDE_RESIDUAL = "子卯酉"  # GK-1(검수 반영): 왕지 여기는 투출 후보에서 제외
+
+
 def gyeok(p: dict) -> str:  # GK-1~2
     ds = p["day"][0]
     shown = {p[pos][0] for pos in ("year", "month", "hour") if p.get(pos)}
     hidden = HIDDEN[p["month"][1]]
-    for stem, _ in reversed(hidden):
+    candidates = hidden[1:] if p["month"][1] in GYEOK_EXCLUDE_RESIDUAL else hidden
+    for stem, _ in reversed(candidates):
         if stem in shown:
             return ten_god(ds, stem)
     return ten_god(ds, hidden[-1][0])

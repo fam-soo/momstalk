@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     # 사주 성향 노트(/api/v1/saju) 기능 플래그 — 규칙표 검수·동의 문구 법률 검토 전까지 꺼 둔다.
     # 꺼져 있으면 모든 사주 API가 404를 반환한다.
     SAJU_ENABLED: bool = False
+    # 플래그가 꺼져 있어도 사주 기능을 보여 줄 베타 계정 ID(쉼표 구분). 예: "12,34"
+    SAJU_BETA_USER_IDS: str = ""
 
     # 카카오 로그인
     KAKAO_CLIENT_ID: str = ""           # REST API 키
@@ -53,6 +55,12 @@ class Settings(BaseSettings):
     AWS_REGION: str = "ap-northeast-2"
 
     ALLOWED_ORIGINS: str = "http://localhost:3000,https://momstalk.co.kr,https://www.momstalk.co.kr"
+
+    @property
+    def saju_beta_user_ids(self) -> frozenset[int]:
+        # isdigit()은 "²" 같은 문자도 True라 int()가 실패한다 — ASCII 숫자만 받아 설정 오타로 500이 나지 않게
+        ids = (v.strip() for v in self.SAJU_BETA_USER_IDS.split(","))
+        return frozenset(int(v) for v in ids if v.isascii() and v.isdecimal())
 
     @property
     def allowed_origins_list(self) -> list[str]:

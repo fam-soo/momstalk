@@ -89,8 +89,8 @@ async def test_create_then_read_profile(env):
     assert profile["pillars"] == {"year": "戊戌", "month": "丁巳", "day": "丁未", "hour": "甲辰"}
     assert [t["ten_god"] for t in profile["traits"]] == ["상관", "비견"]
     assert profile["survey_hints"] == [
-        {"field": "desired_style", "value": "자유로운 분위기"},
-        {"field": "goals", "value": "즐겁게 다니는 분위기"},
+        {"field": "desired_style", "value": "자유로운 분위기", "display_text": None},
+        {"field": "goals", "value": "즐겁게 다니는 분위기", "display_text": None},
     ]
     assert profile["has_detail"] is False and profile["disclaimer"]
     read = await env.client.get(BASE.format(env.child_id))
@@ -173,3 +173,69 @@ async def test_recreate_replaces_and_delete_removes(env):
     assert len(rows) == 1 and rows[0].hour_pillar.endswith("未")  # 서울 보정 14:38 → 未시
     assert (await env.client.delete(BASE.format(env.child_id))).status_code == 204
     assert (await env.client.get(BASE.format(env.child_id))).status_code == 404
+
+
+async def test_beta_user_sees_endpoints_when_flag_off(env, monkeypatch):
+    from app.core.security import create_access_token, create_refresh_token
+    monkeypatch.setattr(settings, "SAJU_ENABLED", False)
+    async with env.Session() as s:
+        owner_id = (await s.execute(select(UserChild.user_id).where(UserChild.id == env.child_id))).scalar_one()
+    monkeypatch.setattr(settings, "SAJU_BETA_USER_IDS", f"999, {owner_id}")
+    url = BASE.format(env.child_id)
+    auth = {"Authorization": f"Bearer {create_access_token(str(owner_id))}"}
+    assert (await env.client.post(url, json=SOLAR_WITH_TIME, headers=auth)).status_code == 200
+    # 토큰 없음·리프레시 토큰·베타 아닌 계정·위조 토큰은 404(401 아님)
+    assert (await env.client.get(url)).status_code == 404
+    assert (await env.client.get(url, headers={"Authorization": f"Bearer {create_refresh_token(str(owner_id))}"})).status_code == 404
+    assert (await env.client.get(url, headers={"Authorization": f"Bearer {create_access_token('999999')}"})).status_code == 404
+    assert (await env.client.get(url, headers={"Authorization": "Bearer not-a-token"})).status_code == 404
+
+
+def test_saju_enabled_for(monkeypatch):
+    from app.services.saju.access import saju_enabled_for
+    monkeypatch.setattr(settings, "SAJU_ENABLED", False)
+    monkeypatch.setattr(settings, "SAJU_BETA_USER_IDS", " 3,x,,7 ")
+    assert [saju_enabled_for(i) for i in (None, 3, 5, 7)] == [False, True, False, True]
+    monkeypatch.setattr(settings, "SAJU_ENABLED", True)
+    assert saju_enabled_for(None) is True
+
+
+async def test_child_aged_14_or_more_is_rejected_and_not_saved(env):
+    resp = await env.client.post(BASE.format(env.child_id), json={**SOLAR_WITH_TIME, "year": 2010})
+    assert resp.status_code == 422 and "14세" in resp.json()["detail"]
+    assert "2010" not in resp.text
+    async with env.Session() as s:
+        assert (await s.execute(select(ChildSajuProfile))).first() is None
+
+
+def test_age_limit_boundary():
+    from datetime import date
+    from app.schemas.saju import SajuProfileCreate
+    from app.services.saju.profile_service import is_under_age_limit
+    base = {"agree_collection": True, "is_legal_guardian": True}
+    today = date(2026, 12, 21)
+    assert is_under_age_limit(SajuProfileCreate(year=2012, month=12, day=22, **base), today) is True   # 내일 14세
+    assert is_under_age_limit(SajuProfileCreate(year=2012, month=12, day=21, **base), today) is False  # 오늘 14세
+    # 음력은 양력으로 바꿔 판단: 음력 2012-11-10 = 양력 2012-12-22
+    assert is_under_age_limit(SajuProfileCreate(year=2012, month=11, day=10, is_lunar=True, **base), today) is True
+
+
+async def test_malformed_json_is_404_when_hidden(env, monkeypatch):
+    monkeypatch.setattr(settings, "SAJU_ENABLED", False)
+    resp = await env.client.post(BASE.format(env.child_id), content=b"{bad",
+                                 headers={"Content-Type": "application/json"})
+    assert resp.status_code == 404
+
+
+def test_beta_ids_ignore_non_ascii_digits(monkeypatch):
+    monkeypatch.setattr(settings, "SAJU_BETA_USER_IDS", "²,١,5")
+    assert settings.saju_beta_user_ids == frozenset({5})
+
+
+def test_age_limit_feb_29_birthday():
+    from datetime import date
+    from app.schemas.saju import SajuProfileCreate
+    from app.services.saju.profile_service import is_under_age_limit
+    req = SajuProfileCreate(year=2012, month=2, day=29, agree_collection=True, is_legal_guardian=True)
+    assert is_under_age_limit(req, date(2026, 2, 28)) is True   # 평년에는 3월 1일에 만 14세
+    assert is_under_age_limit(req, date(2026, 3, 1)) is False

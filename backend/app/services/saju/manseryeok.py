@@ -161,6 +161,12 @@ def _validate_types(birth: BirthInput) -> None:
         raise ManseryeokError("알 수 없는 시·도입니다.")
 
 
+def to_solar_date(birth: BirthInput) -> date:
+    """입력 날짜를 양력으로 바꾼다(음력·윤달 처리). 잘못된 날짜는 ManseryeokError."""
+    _validate_types(birth)
+    return _to_solar_date(birth)
+
+
 def _to_solar_date(birth: BirthInput) -> date:
     if not birth.is_lunar:
         if birth.is_leap_month:
