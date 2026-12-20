@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -584,6 +585,21 @@ async def list_children(
     return list(user.children)
 
 
+MAX_CHILDREN = 5
+
+
+async def _ensure_child_slot(db: AsyncSession, user: User) -> None:
+    """자녀 한도 검사 — users 행을 FOR UPDATE로 잠근 뒤 DB에서 자녀 수를 다시 센다.
+
+    동시 요청 둘이 모두 '4명'으로 보고 통과해 6명이 되는 경합을 막는다(SQLite는 FOR UPDATE 무시)."""
+    await db.execute(sa.select(User.id).where(User.id == user.id).with_for_update())
+    count = (await db.execute(
+        sa.select(sa.func.count()).select_from(UserChild).where(UserChild.user_id == user.id)
+    )).scalar_one()
+    if count >= MAX_CHILDREN:
+        raise HTTPException(status_code=400, detail="자녀는 최대 5명까지 등록할 수 있습니다.")
+
+
 @router.post("/me/children", response_model=ChildProfile, status_code=status.HTTP_201_CREATED)
 async def add_child(
     req: AddChildRequest,
@@ -593,8 +609,7 @@ async def add_child(
     """자녀 추가 (최대 5명). 사진 인증 없이 즉시 추가 — 관리자가 인증 면제(is_trusted)한 사용자 전용."""
     if not user.is_trusted and not user.is_admin:
         raise HTTPException(status_code=403, detail="사진 인증이 필요합니다. 자녀 추가 화면에서 인증 사진을 제출해주세요.")
-    if len(user.children) >= 5:
-        raise HTTPException(status_code=400, detail="자녀는 최대 5명까지 등록할 수 있습니다.")
+    await _ensure_child_slot(db, user)
 
     child = UserChild(
         user_id=user.id,
@@ -631,8 +646,7 @@ async def add_unverified_child(
     from app.services.saju.access import saju_enabled_for
     if not saju_enabled_for(user.id):  # 사주 전용 기능 — 비공개 상태에선 존재를 드러내지 않는다
         raise HTTPException(status_code=404, detail="Not Found")
-    if len(user.children) >= 5:
-        raise HTTPException(status_code=400, detail="자녀는 최대 5명까지 등록할 수 있습니다.")
+    await _ensure_child_slot(db, user)
 
     child = UserChild(
         user_id=user.id,

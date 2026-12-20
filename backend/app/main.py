@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
+from app.core.rate_limit import rate_key
 from app.db import engine
 from app.models.service_models import Base
 
@@ -79,7 +80,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# 글로벌 Rate Limit 미들웨어 — IP당 분당 200회 초과 시 429
+# 글로벌 Rate Limit 미들웨어 — 로그인 사용자 ID(없으면 IP)당 분당 200회 초과 시 429
 _global_rl_store: dict[str, list[float]] = {}
 
 
@@ -87,10 +88,8 @@ _global_rl_store: dict[str, list[float]] = {}
 async def global_rate_limit(request: Request, call_next) -> Response:
     if not request.url.path.startswith("/api/"):
         return await call_next(request)
-    forwarded = request.headers.get("X-Forwarded-For")
-    ip = forwarded.split(",")[0].strip() if forwarded else (
-        request.client.host if request.client else "unknown"
-    )
+    # 로그인 사용자는 사용자 ID 기준 — X-Forwarded-For 위조로 제한을 우회하지 못하게 한다
+    ip = rate_key(request)
     now = time.time()
     window = 60.0
     limit = 200
