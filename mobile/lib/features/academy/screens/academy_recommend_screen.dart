@@ -34,6 +34,8 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
   static const _schoolTypeLabel = {'elementary': '초', 'middle': '중', 'high': '고'};
 
   String _childLabel(Map<String, dynamic> c) {
+    final nick = (c['nickname'] as String?)?.trim();
+    if (nick != null && nick.isNotEmpty) return nick;
     final schoolType = c['school_type'] as String?;
     final name = c['school_name'] as String?;
     if (schoolType == 'preschool') return '미취학';
@@ -79,6 +81,13 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
   };
   static const _styleOptions = ['자유로운 분위기', '적당한 관리', '철저한 관리'];
 
+  // '사주 참고' 힌트 — 사주 비공개/미등록 계정은 404라 비어 있고, 그때는 칩이 아예 안 보인다.
+  // 미리 선택하지 않고, 보호자가 칩을 눌러야 해당 선택에 반영된다.
+  static const _sajuHintFieldNames = {'management_need', 'desired_style', 'goals'};
+  Map<String, List<String>> _sajuHints = {};
+  Map<String, String> _sajuDisplay = {}; // '필드|값' → 서버 display_text (선택값은 여전히 value)
+  final Set<String> _sajuTappedFields = {};
+
   // 4단계
   final Set<String> _goals = {};
   final Set<String> _constraints = {};
@@ -112,11 +121,71 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
           _applyChildRegion(children.first);
         }
       });
+      if (_selectedChildId != null) _loadSajuHints(_selectedChildId!);
       final region = me['region'] as String? ?? '';
       if (mounted && region.isNotEmpty && _userRegion.isEmpty) setState(() => _userRegion = region);
     } catch (_) {
       if (mounted) setState(() => _childrenLoading = false);
     }
+  }
+
+  Future<void> _loadSajuHints(int childId) async {
+    if (mounted) setState(() { _sajuHints = {}; _sajuDisplay = {}; _sajuTappedFields.clear(); });
+    try {
+      final resp = await ref.read(dioProvider).get('/saju/children/$childId/profile');
+      final raw = (resp.data as Map)['survey_hints'];
+      final hints = <String, List<String>>{};
+      final displays = <String, String>{};
+      if (raw is List) {
+        for (final h in raw) {
+          if (h is! Map) continue;
+          final field = h['field'];
+          final value = h['value'];
+          if (field is! String || value is! String || !_sajuHintFieldNames.contains(field)) continue;
+          // 화면 선택지에 없는 값이면 칩을 보이지 않는다.
+          final valid = switch (field) {
+            'management_need' => _managementOptions.containsKey(value),
+            'desired_style' => _styleOptions.contains(value),
+            _ => _goalOptions.contains(value),
+          };
+          if (valid && !(hints[field] ??= []).contains(value)) {
+            hints[field]!.add(value);
+            final dt = h['display_text'];
+            if (dt is String && dt.isNotEmpty) displays['$field|$value'] = dt;
+          }
+        }
+      }
+      if (mounted && _selectedChildId == childId) setState(() { _sajuHints = hints; _sajuDisplay = displays; });
+    } catch (_) {
+      // 404(비공개·미등록)·네트워크 오류 모두 조용히 무시
+    }
+  }
+
+  void _selectChild(int id) {
+    if (_selectedChildId == id) return;
+    _selectedChildId = id;
+    _loadSajuHints(id);
+  }
+
+  /// 힌트 칩 묶음. 힌트가 없으면 아무것도 그리지 않는다.
+  Widget _sajuHintChips(String field, String Function(String) labelOf, void Function(String) onTap) {
+    final values = _sajuHints[field];
+    if (values == null || values.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        for (final v in values)
+          ActionChip(
+            avatar: const Icon(Icons.auto_awesome, size: 14),
+            label: Text('사주 참고 · ${_sajuDisplay['$field|$v'] ?? labelOf(v)}', style: const TextStyle(fontSize: 12)),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() {
+              onTap(v);
+              _sajuTappedFields.add(field);
+            }),
+          ),
+      ]),
+    );
   }
 
   void _applyChildRegion(Map<String, dynamic> child) {
@@ -141,6 +210,18 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
     }
   }
 
+  List<String> _usedSajuHintFields() => [
+        if (_sajuTappedFields.contains('management_need') &&
+            _sajuHints['management_need']?.contains(_managementNeed) == true)
+          'management_need',
+        if (_sajuTappedFields.contains('desired_style') &&
+            _sajuHints['desired_style']?.contains(_desiredStyle) == true)
+          'desired_style',
+        if (_sajuTappedFields.contains('goals') &&
+            (_sajuHints['goals'] ?? const []).any(_goals.contains))
+          'goals',
+      ];
+
   Future<void> _submit() async {
     setState(() => _loading = true);
     try {
@@ -160,6 +241,8 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
         'management_need': _managementNeed,
         'desired_style': _desiredStyle,
         'goals': _goals.toList(),
+        // 칩을 눌러 반영했고 지금도 그 값이 선택돼 있는 칸만 보낸다(서버 허용: management_need/desired_style/goals).
+        if (_usedSajuHintFields().isNotEmpty) 'saju_hint_fields': _usedSajuHintFields(),
         'constraints': _constraints.toList(),
         'learning_goals': _learningGoals.toList(),
         'note': _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
@@ -291,10 +374,10 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
           padding: const EdgeInsets.only(bottom: 8),
           child: InkWell(
             borderRadius: BorderRadius.circular(10),
-            onTap: () => setState(() {
-              _selectedChildId = id;
-              _applyChildRegion(c);
-            }),
+            onTap: () {
+              _selectChild(id); // 내부에서 setState 수행(힌트 초기화)
+              setState(() => _applyChildRegion(c));
+            },
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
@@ -417,6 +500,7 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
       const SizedBox(height: 20),
       Text('아이의 성향은 어떤 편인가요?', style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
       const SizedBox(height: 8),
+      _sajuHintChips('management_need', (v) => _managementOptions[v] ?? v, (v) => _managementNeed = v),
       Wrap(spacing: 6, runSpacing: 6, children: _managementOptions.entries.map((e) => ChoiceChip(
         label: Text(e.value), selected: _managementNeed == e.key,
         onSelected: (_) => setState(() => _managementNeed = _managementNeed == e.key ? null : e.key),
@@ -424,6 +508,7 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
       const SizedBox(height: 20),
       Text('어떤 스타일의 학원을 원하시나요?', style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
       const SizedBox(height: 8),
+      _sajuHintChips('desired_style', (v) => v, (v) => _desiredStyle = v),
       Wrap(spacing: 6, children: _styleOptions.map((o) => ChoiceChip(
         label: Text(o), selected: _desiredStyle == o,
         onSelected: (_) => setState(() => _desiredStyle = _desiredStyle == o ? null : o),
@@ -445,6 +530,9 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
       const SizedBox(height: 24),
       const Text('이번 학원에서 기대하는 것은? (최대 3개)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
       const SizedBox(height: 12),
+      _sajuHintChips('goals', (v) => v, (v) {
+        if (_goals.length < 3) _goals.add(v);
+      }),
       Wrap(spacing: 6, runSpacing: 6, children: _goalOptions.map((g) {
         final sel = _goals.contains(g);
         final maxReached = _goals.length >= 3 && !sel;

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'child_utils.dart';
 import 'refresh_bus.dart';
 import 'user_profile_provider.dart';
 
@@ -21,6 +22,7 @@ import 'user_profile_provider.dart';
 class MainBottomNav extends ConsumerWidget {
   const MainBottomNav({super.key});
 
+  // 3번 탭 경로는 isSajuTab 판정에 따라 '/saju' 또는 '/hot' (build에서 결정)
   static const _tabPaths = ['/region', '/school', '/academy', '/hot', '/my'];
 
   int? _confidentTabIndex(String location) {
@@ -37,13 +39,16 @@ class MainBottomNav extends ConsumerWidget {
   bool _onlyPreschoolChildren(AsyncValue<Map<String, dynamic>> profileAsync) {
     final children = profileAsync.valueOrNull?['children'] as List?;
     if (children == null || children.isEmpty) return false;
-    return children.every((c) => (c as Map)['school_type'] == 'preschool');
+    final verified = verifiedChildren(children);
+    if (verified.isEmpty) return false;
+    return verified.every((c) => c['school_type'] == 'preschool');
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profileAsync = ref.watch(userProfileProvider);
     final schoolLocked = _onlyPreschoolChildren(profileAsync);
+    final sajuTab = isSajuTab(profileAsync.valueOrNull);
     final location = GoRouterState.of(context).uri.toString();
     final int selectedIndex = _confidentTabIndex(location) ?? ref.watch(lastActiveTabIndexProvider);
 
@@ -57,7 +62,7 @@ class MainBottomNav extends ConsumerWidget {
           return;
         }
         if (i == selectedIndex) bumpBoardRefresh(ref);
-        context.go(_tabPaths[i]);
+        context.go(i == 3 && sajuTab ? '/saju' : _tabPaths[i]);
       },
       destinations: [
         const NavigationDestination(icon: Icon(Icons.location_on_outlined), selectedIcon: Icon(Icons.location_on), label: '지역'),
@@ -67,7 +72,9 @@ class MainBottomNav extends ConsumerWidget {
           label: '학교',
         ),
         const NavigationDestination(icon: Icon(Icons.storefront_outlined), selectedIcon: Icon(Icons.storefront), label: '학원'),
-        const NavigationDestination(icon: Icon(Icons.local_fire_department_outlined), selectedIcon: Icon(Icons.local_fire_department), label: '인기'),
+        sajuTab
+            ? const NavigationDestination(icon: Icon(Icons.auto_awesome_outlined), selectedIcon: Icon(Icons.auto_awesome), label: '사주')
+            : const NavigationDestination(icon: Icon(Icons.local_fire_department_outlined), selectedIcon: Icon(Icons.local_fire_department), label: '인기'),
         const NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: '내정보'),
       ],
     );

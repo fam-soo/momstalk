@@ -7,6 +7,16 @@ class MockInterceptor extends Interceptor {
   // 좋아요·스크랩 토글 상태 (메모리 유지)
   final _likedPosts = <int>{};
   final _scrappedPosts = <int>{};
+  // 사주 목업 상태: 저장 여부, 오전/오후 질문 시연 여부
+  bool _sajuSaved = false;
+  bool _sajuAsked = false;
+  // 목업 자녀 목록 — 미인증 자녀 등록(POST /auth/me/children/unverified)이 여기에 추가된다.
+  final List<Map<String, dynamic>> _mockChildren = [
+    {
+      'id': 1, 'school_type': 'elementary', 'school_name': '역삼초등학교', 'school_code': 'B100000393',
+      'grade': 2, 'region': '강남구', 'is_verified': true,
+    },
+  ];
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
@@ -40,10 +50,50 @@ class MockInterceptor extends Interceptor {
       return (200, {'access_token': 'mock_access_token_refreshed'});
     }
     if (path == '/auth/me' && method == 'GET') {
-      return (200, _myProfile);
+      return (200, {..._myProfile, 'active_child_id': 1, 'children': _mockChildren});
+    }
+    if (path == '/auth/me/children' && method == 'GET') {
+      return (200, _mockChildren);
+    }
+    if (path == '/auth/me/children/unverified' && method == 'POST') {
+      final d = req.data is Map ? req.data as Map : const {};
+      final child = <String, dynamic>{
+        'id': 100 + _mockChildren.length,
+        'nickname': d['nickname'],
+        'school_type': d['school_type'],
+        'school_name': null,
+        'school_code': null,
+        'grade': d['grade'],
+        'region': d['region'],
+        'is_verified': false,
+      };
+      _mockChildren.add(child);
+      return (201, child);
     }
     if (path == '/auth/dev/approve-me' && method == 'POST') {
       return (200, _myProfile);
+    }
+
+    // ── 사주 성향 노트 ──────────────────────────────────────────────────────
+    final sajuMatch = RegExp(r'^/saju/children/(\d+)/profile$').firstMatch(path);
+    if (sajuMatch != null) {
+      if (method == 'POST') {
+        final needsPeriod = (req.data is Map) && req.data['time_period'] == null && req.data['hour'] == null && !_sajuAsked;
+        if (needsPeriod) {
+          _sajuAsked = true;
+          return (200, {'needs_time_period': true, 'profile': null});
+        }
+        _sajuSaved = true;
+        return (200, {'needs_time_period': false, 'profile': _sajuProfile(int.parse(sajuMatch.group(1)!))});
+      }
+      if (method == 'GET') {
+        return _sajuSaved ? (200, _sajuProfile(int.parse(sajuMatch.group(1)!))) : (404, {'detail': '성향 노트가 없어요.'});
+      }
+      if (method == 'DELETE') {
+        _sajuSaved = false;
+        _sajuAsked = false;
+        return (204, null);
+      }
     }
 
     // ── 학교 검색 ──────────────────────────────────────────────────────────
@@ -53,6 +103,10 @@ class MockInterceptor extends Interceptor {
 
     // ── 게시글 목록 ────────────────────────────────────────────────────────
     if (path == '/posts' && method == 'GET') {
+      return (200, _postList);
+    }
+
+    if (path == '/posts/hot' && method == 'GET') {
       return (200, _postList);
     }
 
@@ -157,6 +211,53 @@ class MockInterceptor extends Interceptor {
     'member_grade': 'member',
     'manner_score': 36,
     'is_banned': false,
+    'saju_enabled': true,
+  };
+
+  Map<String, dynamic> _sajuProfile(int childId) => {
+    'child_id': childId,
+    'pillars': {'year': '戊戌', 'month': '丁巳', 'day': '丁未', 'hour': '甲辰'},
+    'month_undetermined': false,
+    'year_month_candidates': [],
+    'five_elements': {'목': 1, '화': 3, '토': 4, '금': 0, '수': 0},
+    'traits': [
+      {
+        'ten_god': '상관', 'plain_name': '상관 · 내가 드러내는 기운', 'role': 'primary',
+        'text': '표현력이 풍부하고 자기 생각을 말과 글로 드러내는 데 강한 편',
+        'method': '발표·토론, 자유 주제 과제', 'fields': ['글쓰기', '말하기', '연극', '디자인'],
+        'evidence': '태어난 달의 중심 기운이 상관(내가 드러내는 기운)이에요.',
+      },
+      {
+        'ten_god': '비견', 'plain_name': '비견 · 나와 같은 기운', 'role': 'secondary',
+        'text': '스스로 정한 목표를 끝까지 해내려는 힘이 있고, 또래와 함께할 때 의욕이 커지는 편',
+        'method': '친구와 함께하는 그룹 수업, 스스로 세운 목표 점검', 'fields': ['체육', '팀 스포츠', '그룹 수업'],
+        'evidence': '사주 전체에서 비견(나와 같은 기운) 기운이 큰 편이에요.',
+      },
+    ],
+    'career': [
+      {
+        'ten_god': '상관', 'plain_name': '표현하는 기운', 'role': 'primary',
+        'job_groups': ['방송·콘텐츠 제작', '작가·기자', '디자인·광고', '강연·교육'],
+        'subjects': ['국어', '영어', '미술', '사회'],
+        'learning_style': {
+          'type': 'advance', 'label': '앞서 나가는 진도형',
+          'text': '새로운 내용을 먼저 접하는 방식이 편할 수 있어요.',
+        },
+        'evidence_type': '직업군: 전통 해석(명리 교재) · 과목·학습 방식: 자체 설계',
+        'source_ref': null,
+      },
+    ],
+    'career_notice': '전통 명리 해석과 자체 기준으로 만든 참고 예시예요. 직업·과목·학습 방식은 아이의 흥미와 대화로 정해 주세요.',
+    'survey_hints': [
+      {'field': 'management_need', 'value': '가끔관리필요', 'display_text': '체계적인 확인이 있으면 편하게 느낄 수 있어요'},
+      {'field': 'desired_style', 'value': '자유로운 분위기', 'display_text': null},
+      {'field': 'goals', 'value': '즐겁게 다니는 분위기'},
+    ],
+    'message': null,
+    'has_detail': false,
+    'disclaimer': '간단한 규칙으로 계산한 사주 기반 참고용 해설이며 과학적으로 검증되지 않았어요. 학습·진로 결정은 아이와 충분히 이야기해 정해 주세요.',
+    'engine_version': 'mock',
+    'rule_set_version': 'mock',
   };
 
   final List<Map<String, dynamic>> _postList = [

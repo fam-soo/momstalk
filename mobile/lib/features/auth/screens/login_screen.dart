@@ -11,6 +11,7 @@ import '../../../core/api_client.dart' show dioProvider, tokenStorageProvider;
 import '../../../core/constants.dart';
 import '../../../core/kakao_login_helper.dart';
 import '../../../core/saved_accounts.dart';
+import '../../../core/user_profile_provider.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -102,11 +103,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       final data = meResp.data as Map<String, dynamic>;
       final memberGrade = data['member_grade'] as String? ?? 'lurker';
       final isAdmin = data['is_admin'] as bool? ?? false;
+      final sajuEnabled = data['saju_enabled'] == true;
 
       await SavedAccountsStorage.markLoggedIn();
 
       if (!mounted) return;
-      if (memberGrade == 'member' || isAdmin) {
+      ref.invalidate(userProfileProvider); // 비로그인 시 실패로 캐시된 프로필 폐기
+      if (sajuEnabled) {
+        // 사주 탭(브랜치 3)으로 — 미인증(lurker)도 사주·자녀 등록은 바로 쓸 수 있다.
+        context.go('/saju');
+      } else if (memberGrade == 'member' || isAdmin) {
         context.go('/region');
       } else {
         context.go('/auth/pending');

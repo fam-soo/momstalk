@@ -1,0 +1,417 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/api_client.dart';
+import '../../../core/refresh_bus.dart';
+import '../saju_common.dart';
+
+/// 성향 노트 결과. 등록 직후에는 [initialProfile]로 바로 그리고, 아니면 GET으로 조회한다(없으면 소개 화면으로).
+class SajuNoteScreen extends ConsumerStatefulWidget {
+  final int childId;
+  final Map<String, dynamic>? initialProfile;
+  const SajuNoteScreen({super.key, required this.childId, this.initialProfile});
+
+  @override
+  ConsumerState<SajuNoteScreen> createState() => _SajuNoteScreenState();
+}
+
+class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
+  Map<String, dynamic>? _profile;
+  bool _loading = true;
+  String? _error;
+  bool _deleting = false;
+  final Set<int> _openEvidence = {0};
+
+  static const _elementColors = {
+    '목': Color(0xFF3F8F5B), '화': Color(0xFFCC4B5C), '토': Color(0xFFB8862E),
+    '금': Color(0xFF8A94A6), '수': Color(0xFF2F5F9E),
+  };
+  static const _stemElement = {
+    '甲': '목', '乙': '목', '丙': '화', '丁': '화', '戊': '토', '己': '토',
+    '庚': '금', '辛': '금', '壬': '수', '癸': '수',
+  };
+  static const _hintLabels = {
+    'management_need': '관리 방식',
+    'desired_style': '선호 분위기',
+    'goals': '이번 목표',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialProfile != null) {
+      _profile = widget.initialProfile;
+      _loading = false;
+    } else {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    setState(() { _loading = true; _error = null; });
+    try {
+      final resp = await ref.read(dioProvider).get('/saju/children/${widget.childId}/profile');
+      if (!mounted) return;
+      setState(() { _profile = Map<String, dynamic>.from(resp.data as Map); _loading = false; });
+    } on DioException catch (e) {
+      if (!mounted) return;
+      if (e.response?.statusCode == 404) {
+        // 노트가 아직 없으면(자녀가 없는 경우 포함) 소개 화면에서 시작한다.
+        context.pushReplacement('/saju/${widget.childId}/intro');
+        return;
+      }
+      setState(() { _error = sajuErrorMessage(e, fallback: '성향 노트를 불러오지 못했어요.'); _loading = false; });
+    } catch (e) {
+      if (mounted) setState(() { _error = '성향 노트를 불러오지 못했어요.'; _loading = false; });
+    }
+  }
+
+  Future<void> _delete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('사주 정보 삭제'),
+        content: const Text('삭제하면 이 자녀의 성향 노트와 동의 기록이 함께 지워지고, 동의가 철회돼요. 다시 보려면 처음부터 다시 만들어야 해요.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('삭제'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      await ref.read(dioProvider).delete('/saju/children/${widget.childId}/profile');
+      bumpBoardRefresh(ref); // 학원 추천 설문 힌트 등 다른 화면도 다시 불러오게
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('사주 정보를 삭제했어요.')));
+      context.pop();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _deleting = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(sajuErrorMessage(e, fallback: '삭제하지 못했어요.'))));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('성향 노트')),
+      body: SafeArea(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Center(
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text(_error!),
+                      const SizedBox(height: 12),
+                      OutlinedButton(onPressed: _load, child: const Text('다시 시도')),
+                    ]),
+                  )
+                : _buildBody(_profile!),
+      ),
+    );
+  }
+
+  Widget _buildBody(Map<String, dynamic> p) {
+    final traits = (p['traits'] as List? ?? []).map((t) => Map<String, dynamic>.from(t as Map)).toList();
+    final hints = (p['survey_hints'] as List? ?? []).map((t) => Map<String, dynamic>.from(t as Map)).toList();
+    final career = (p['career'] as List? ?? []).map((t) => Map<String, dynamic>.from(t as Map)).toList();
+    final message = p['message'] as String?;
+    final disclaimer = (p['disclaimer'] as String?) ?? sajuDisclaimerFallback;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('우리 아이 성향 노트', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Text('생년월일로 계산한 사주를 바탕으로 학습 성향을 정리했어요.',
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
+        const SizedBox(height: 16),
+        _pillarsCard(p),
+        const SizedBox(height: 16),
+        const Text('아이의 성향', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        if (traits.isEmpty)
+          _plainCard(Text(message ?? '이번에는 뚜렷한 성향을 정하지 못했어요.', style: const TextStyle(fontSize: 14, height: 1.55)))
+        else ...[
+          for (var i = 0; i < traits.length; i++) _traitCard(i, traits[i]),
+          if (message != null && message.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(message, style: TextStyle(fontSize: 13, height: 1.5, color: Colors.grey.shade700)),
+            ),
+        ],
+        if (career.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          const Text('진로 참고', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          // 고지는 접지 않고 항상 표시
+          Text((p['career_notice'] as String?) ?? '전통 명리 해석과 자체 기준으로 만든 참고 예시예요. 아이의 흥미와 대화로 정해 주세요.',
+              style: TextStyle(fontSize: 12, height: 1.55, color: Colors.grey.shade700)),
+          const SizedBox(height: 10),
+          for (final c in career) _careerCard(c),
+        ],
+        if (hints.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _hintCard(hints),
+        ],
+        const SizedBox(height: 20),
+        // 고지는 항상 표시(접지 않음)
+        Text(disclaimer, style: TextStyle(fontSize: 12, height: 1.6, color: Colors.grey.shade700)),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: _deleting ? null : _delete,
+            style: TextButton.styleFrom(foregroundColor: Colors.grey.shade700, padding: EdgeInsets.zero, minimumSize: const Size(0, 44)),
+            child: Text(_deleting ? '삭제 중…' : '사주 정보 삭제 (동의 철회)',
+                style: const TextStyle(fontSize: 13, decoration: TextDecoration.underline)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _plainCard(Widget child) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.grey.shade300),
+        ),
+        child: child,
+      );
+
+  Widget _pillarsCard(Map<String, dynamic> p) {
+    final cs = Theme.of(context).colorScheme;
+    final pillars = Map<String, dynamic>.from(p['pillars'] as Map? ?? {});
+    final day = pillars['day'] as String?;
+    final dayStem = (day != null && day.isNotEmpty) ? day[0] : null;
+    final dayElem = _stemElement[dayStem];
+    final cells = [('시', 'hour'), ('일', 'day'), ('월', 'month'), ('년', 'year')];
+    final elements = Map<String, dynamic>.from(p['five_elements'] as Map? ?? {});
+    final total = elements.values.fold<int>(0, (a, b) => a + (b as int));
+    final candidates = (p['year_month_candidates'] as List? ?? []);
+    return _plainCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+        const Text('사주 네 기둥', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        if (dayStem != null)
+          Text('일간(나) $dayStem${dayElem != null ? ' · $dayElem' : ''}', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+      ]),
+      const SizedBox(height: 14),
+      Row(children: [
+        for (final c in cells)
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Column(children: [
+                Text(c.$1, style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  decoration: BoxDecoration(
+                    color: c.$2 == 'day' ? cs.primaryContainer : const Color(0xFFFAFBFD),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: c.$2 == 'day' ? cs.primary : Colors.grey.shade300, width: c.$2 == 'day' ? 2 : 1),
+                  ),
+                  child: Column(children: _pillarChars(pillars[c.$2] as String?)),
+                ),
+              ]),
+            ),
+          ),
+      ]),
+      if (p['month_undetermined'] == true) ...[
+        const SizedBox(height: 10),
+        Text(
+          candidates.isEmpty
+              ? '태어난 시각에 따라 달라질 수 있어 월주를 정하지 못했어요.'
+              : '태어난 시각에 따라 달라질 수 있어 월주를 정하지 못했어요. 후보: ${candidates.map((c) => (c as List).join(' ')).join(' / ')}',
+          style: TextStyle(fontSize: 12, height: 1.5, color: Colors.grey.shade700),
+        ),
+      ],
+      if (total > 0) ...[
+        const SizedBox(height: 16),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          const Text('오행 분포', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          Text('지지는 본기 기준 표시', style: TextStyle(fontSize: 11, color: Colors.grey.shade700)),
+        ]),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: SizedBox(
+            height: 12,
+            child: Row(children: [
+              for (final e in '목화토금수'.split(''))
+                if (((elements[e] as int?) ?? 0) > 0)
+                  Expanded(flex: elements[e] as int, child: Container(color: _elementColors[e])),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(spacing: 14, runSpacing: 4, children: [
+          for (final e in '목화토금수'.split(''))
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Container(width: 9, height: 9, decoration: BoxDecoration(color: _elementColors[e], borderRadius: BorderRadius.circular(2))),
+              const SizedBox(width: 5),
+              Text('$e ${elements[e] ?? 0}', style: const TextStyle(fontSize: 12)),
+            ]),
+        ]),
+      ],
+    ]));
+  }
+
+  List<Widget> _pillarChars(String? pillar) {
+    final s = (pillar == null || pillar.length < 2) ? '?' '?' : pillar;
+    return [
+      Text(s[0], style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, height: 1.2)),
+      Text(s[1], style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, height: 1.2)),
+    ];
+  }
+
+  Widget _traitCard(int i, Map<String, dynamic> t) {
+    final cs = Theme.of(context).colorScheme;
+    final primary = t['role'] == 'primary';
+    final fields = (t['fields'] as List? ?? []).map((e) => e.toString()).toList();
+    final open = _openEvidence.contains(i);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: _plainCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(color: primary ? cs.primary : cs.primaryContainer, borderRadius: BorderRadius.circular(6)),
+            child: Text(primary ? '주된 성향' : '보조 성향',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: primary ? cs.onPrimary : cs.primary)),
+          ),
+          const SizedBox(width: 6),
+          Flexible(child: Text('${t['plain_name'] ?? ''}', style: TextStyle(fontSize: 12, color: Colors.grey.shade700))),
+        ]),
+        const SizedBox(height: 12),
+        Text('${t['text'] ?? ''}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, height: 1.45)),
+        const SizedBox(height: 12),
+        Text('잘 맞는 학습 방식', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
+        const SizedBox(height: 4),
+        Text('${t['method'] ?? ''}', style: const TextStyle(fontSize: 14, height: 1.5)),
+        if (fields.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('참고 분야', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final f in fields)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.grey.shade400)),
+                child: Text(f, style: const TextStyle(fontSize: 12)),
+              ),
+          ]),
+        ],
+        TextButton(
+          onPressed: () => setState(() { open ? _openEvidence.remove(i) : _openEvidence.add(i); }),
+          style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 44), alignment: Alignment.centerLeft),
+          child: Text(open ? '근거 접기' : '근거 보기', style: const TextStyle(fontSize: 13)),
+        ),
+        if (open)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: const Color(0xFFF3F5FA), borderRadius: BorderRadius.circular(8)),
+            child: Text('${t['evidence'] ?? ''}', style: const TextStyle(fontSize: 13, height: 1.55)),
+          ),
+      ])),
+    );
+  }
+
+  Widget _chipWrap(List<String> items) => Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final f in items)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.grey.shade400)),
+            child: Text(f, style: const TextStyle(fontSize: 12)),
+          ),
+      ]);
+
+  Widget _careerCard(Map<String, dynamic> c) {
+    final jobs = (c['job_groups'] as List? ?? []).map((e) => e.toString()).toList();
+    final subjects = (c['subjects'] as List? ?? []).map((e) => e.toString()).toList();
+    final ls = Map<String, dynamic>.from(c['learning_style'] as Map? ?? {});
+    final label = TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: _plainCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${c['plain_name'] ?? ''} (${c['role'] == 'primary' ? '주된 성향' : '보조 성향'})',
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 12),
+        Text('관심을 가져볼 만한 직업군', style: label),
+        const SizedBox(height: 6),
+        _chipWrap(jobs),
+        const SizedBox(height: 12),
+        Text('흥미를 보일 수 있는 과목', style: label),
+        const SizedBox(height: 6),
+        _chipWrap(subjects),
+        const SizedBox(height: 12),
+        Text('편하게 느낄 수 있는 학습 방식', style: label),
+        const SizedBox(height: 4),
+        Text('${ls['label'] ?? ''}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 2),
+        Text('${ls['text'] ?? ''}', style: const TextStyle(fontSize: 13, height: 1.5)),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(color: const Color(0xFFF3F5FA), borderRadius: BorderRadius.circular(6)),
+          child: Text('${c['evidence_type'] ?? ''}', style: TextStyle(fontSize: 11, height: 1.4, color: Colors.grey.shade700)),
+        ),
+      ])),
+    );
+  }
+
+  Widget _hintCard(List<Map<String, dynamic>> hints) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEEF3FF),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFC9D8F5)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('학원 추천받기에서 참고할 수 있어요', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        const Text('설문에 \'사주 참고\' 힌트로 보여드려요. 눌러서 고른 값만 추천에 반영돼요.', style: TextStyle(fontSize: 13, height: 1.55)),
+        const SizedBox(height: 10),
+        for (final h in hints)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(color: const Color(0xFFFFF1DC), borderRadius: BorderRadius.circular(6)),
+                child: const Text('사주 참고', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF8A4B00))),
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text('${_hintLabels[h['field']] ?? h['field']} · ${(h['display_text'] is String && (h['display_text'] as String).isNotEmpty) ? h['display_text'] : h['value']}', style: const TextStyle(fontSize: 13))),
+            ]),
+          ),
+        const SizedBox(height: 6),
+        SizedBox(
+          width: double.infinity,
+          height: 46,
+          child: FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: cs.primary),
+            onPressed: () => context.push('/academy/recommend'),
+            child: const Text('학원 추천받기', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ),
+      ]),
+    );
+  }
+}

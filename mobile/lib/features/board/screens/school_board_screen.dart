@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/api_client.dart';
 import '../../../core/board_search_app_bar.dart';
+import '../../../core/child_utils.dart';
 import '../../../core/constants.dart';
 import '../../../core/kst_time.dart';
 import '../../../core/notification_bell.dart';
@@ -133,9 +134,7 @@ class _SchoolBoardScreenState extends ConsumerState<SchoolBoardScreen>
       final isAdmin = profile['is_admin'] as bool? ?? false;
       final authPending = profile['auth_pending'] as bool? ?? false;
       if (mounted) {
-        final allChildren = (profile['children'] as List? ?? [])
-            .map((c) => Map<String, dynamic>.from(c as Map))
-            .toList();
+        final allChildren = verifiedChildren(profile['children'] as List? ?? []); // 미인증 자녀는 학교 게시판 대상 아님
         // 미취학 자녀는 학교가 없어 학교 게시판 자체를 이용할 수 없다 —
         // 상단 자녀 전환 목록에서도 아예 고를 수 없게 제외한다.
         final children = allChildren.where((c) => c['school_type'] != 'preschool').toList();

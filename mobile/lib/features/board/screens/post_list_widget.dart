@@ -17,12 +17,16 @@ class PostListWidget extends ConsumerStatefulWidget {
   final int? childId;
   /// 이 게시판 안에서의 검색어(별도 화면으로 이동하지 않는 인라인 검색용).
   final String? searchQuery;
+  /// true면 '🔥 인기순'이 인기 탭과 같은 기준(GET /posts/hot: 최근 7일 자유·지역·학교 글을
+  /// 좋아요·댓글·스크랩 점수로 선정, 페이지네이션 없음)을 쓴다. 지역 탭에서만 켠다.
+  final bool hotAsPopular;
   const PostListWidget({
     super.key,
     required this.boardType,
     this.isAdmin = false,
     this.childId,
     this.searchQuery,
+    this.hotAsPopular = false,
   });
 
   @override
@@ -83,6 +87,14 @@ class _PostListWidgetState extends ConsumerState<PostListWidget> with AutomaticK
     }
     try {
       final dio = ref.read(dioProvider);
+      if (widget.hotAsPopular && _sort == 'popular' && (widget.searchQuery ?? '').isEmpty) {
+        // 인기 탭과 동일 API — 한 번에 전부 오므로 추가 로드 없음.
+        final resp = await dio.get('/posts/hot');
+        final data = Map<String, dynamic>.from(resp.data as Map);
+        final items = (data['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        if (mounted) setState(() { _posts = items; _nextCursor = null; });
+        return;
+      }
       final params = <String, dynamic>{
         'board_type': widget.boardType,
         'sort': _sort,

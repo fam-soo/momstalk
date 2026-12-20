@@ -26,9 +26,15 @@ import '../features/academy/screens/academy_screen.dart';
 import '../features/academy/screens/academy_detail_screen.dart';
 import '../features/academy/screens/academy_review_write_screen.dart';
 import '../features/academy/screens/academy_recommend_screen.dart';
+import '../features/saju/screens/saju_intro_screen.dart';
+import '../features/saju/screens/saju_register_screen.dart';
+import '../features/saju/screens/saju_note_screen.dart';
+import '../features/saju/screens/saju_tab_entry.dart';
+import '../features/saju/widgets/saju_banner.dart';
 import 'api_client.dart' show tokenStorageProvider;
 import 'nav_key.dart';
 import 'constants.dart';
+import 'child_utils.dart';
 import 'push_notifications.dart';
 import 'push_target.dart';
 import 'refresh_bus.dart';
@@ -40,6 +46,10 @@ import '../features/admin/screens/admin_home_screen.dart';
 
 final _shellNavKey = GlobalKey<NavigatorState>();
 
+/// '/saju/:childId/*'의 childId가 숫자가 아니면 사주 탭으로 보낸다(빌더의 int.parse 예외 방지).
+String? _badSajuChildId(BuildContext ctx, GoRouterState s) =>
+    int.tryParse(s.pathParameters['childId'] ?? '') == null ? '/saju' : null;
+
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     navigatorKey: rootNavKey,
@@ -47,8 +57,9 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) async {
       final loc = state.matchedLocation;
       if (loc.startsWith('/admin')) return null;
-      // 지역·학교·학원 탭은 비회원 미리보기 허용 — 화면 내부에서 인증 처리
-      if (loc == '/region' || loc == '/school' || loc == '/academy') return null;
+      // 지역·학교·학원 탭은 비회원 미리보기 허용 — 화면 내부에서 인증 처리.
+      // /saju(사주 탭)도 비회원이 열면 "로그인 후 이용" 안내를 화면에서 보여준다.
+      if (loc == '/region' || loc == '/school' || loc == '/academy' || loc == '/saju') return null;
       final storage = ref.read(tokenStorageProvider);
       final token = await storage.read(AppConstants.tokenKey);
       final isAuthRoute = loc.startsWith('/auth') || loc.startsWith('/invite');
@@ -137,6 +148,35 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (ctx, s) => AcademyDetailScreen(academyId: int.parse(s.pathParameters['id']!)),
       ),
 
+      // ── 사주 성향 노트 (Shell 밖) ──────────────────────
+      // 새 자녀(별칭만 먼저 받은 상태) — 정적 경로라 ':childId' 라우트보다 앞에 둔다.
+      GoRoute(
+        path: '/saju/new/register',
+        parentNavigatorKey: rootNavKey,
+        builder: (ctx, s) => SajuRegisterScreen(nickname: s.uri.queryParameters['nickname']),
+      ),
+      GoRoute(
+        path: '/saju/:childId/intro',
+        parentNavigatorKey: rootNavKey,
+        redirect: _badSajuChildId,
+        builder: (ctx, s) => SajuIntroScreen(childId: (int.tryParse(s.pathParameters['childId'] ?? '') ?? 0)),
+      ),
+      GoRoute(
+        path: '/saju/:childId/register',
+        parentNavigatorKey: rootNavKey,
+        redirect: _badSajuChildId,
+        builder: (ctx, s) => SajuRegisterScreen(childId: (int.tryParse(s.pathParameters['childId'] ?? '') ?? 0)),
+      ),
+      GoRoute(
+        path: '/saju/:childId/note',
+        parentNavigatorKey: rootNavKey,
+        redirect: _badSajuChildId,
+        builder: (ctx, s) => SajuNoteScreen(
+          childId: (int.tryParse(s.pathParameters['childId'] ?? '') ?? 0),
+          initialProfile: s.extra as Map<String, dynamic>?,
+        ),
+      ),
+
       // ── 바텀 네비 Shell (5탭) ────────────────────────────
       StatefulShellRoute.indexedStack(
         parentNavigatorKey: rootNavKey,
@@ -153,7 +193,12 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [GoRoute(path: '/academy', builder: (ctx, s) => const AcademyScreen())],
           ),
           StatefulShellBranch(
-            routes: [GoRoute(path: '/hot', builder: (ctx, s) => const HotBoardScreen())],
+            // 3번 탭: saju_enabled면 사주 홈, 아니면 인기. '/saju'가 브랜치 기본 경로이며
+            // 정적 경로라 위쪽의 '/saju/:childId/...' 라우트와 겹치지 않는다.
+            routes: [
+              GoRoute(path: '/saju', builder: (ctx, s) => const SajuTabEntry()),
+              GoRoute(path: '/hot', builder: (ctx, s) => const HotBoardScreen()),
+            ],
           ),
           StatefulShellBranch(
             routes: [GoRoute(path: '/my', builder: (ctx, s) => const ProfileScreen())],
@@ -395,7 +440,10 @@ class _MainShellState extends ConsumerState<_MainShell> with WidgetsBindingObser
   bool _onlyPreschoolChildren(AsyncValue<Map<String, dynamic>> profileAsync) {
     final children = profileAsync.valueOrNull?['children'] as List?;
     if (children == null || children.isEmpty) return false;
-    return children.every((c) => (c as Map)['school_type'] == 'preschool');
+    // 미인증 자녀는 학교 게시판 대상이 아니므로 판정에서 제외한다.
+    final verified = verifiedChildren(children);
+    if (verified.isEmpty) return false;
+    return verified.every((c) => c['school_type'] == 'preschool');
   }
 
   @override
@@ -403,6 +451,8 @@ class _MainShellState extends ConsumerState<_MainShell> with WidgetsBindingObser
     final shell = widget.shell;
     final profileAsync = ref.watch(userProfileProvider);
     final schoolLocked = _onlyPreschoolChildren(profileAsync);
+    // 3번 탭 분기 — 로그인+saju_enabled=false만 '인기', 그 외(비로그인 포함)는 '사주'
+    final sajuTab = isSajuTab(profileAsync.valueOrNull);
     // MainBottomNav(셸 밖 화면들의 하단 네비)가 "어느 탭에서 왔는지" 알 수
     // 있도록, 현재 활성 탭을 매 빌드마다 기록해둔다.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -415,6 +465,7 @@ class _MainShellState extends ConsumerState<_MainShell> with WidgetsBindingObser
       body: Column(
         children: [
           if (_showUpdateBanner) _UpdateAvailableBanner(onReload: reloadPage),
+          const SajuBanner(), // 정식 출시 전엔 AppConstants.sajuBannerEnabled=false라 숨김
           if (_showPushBanner) _PushPermissionBanner(
             requesting: _pushRequesting,
             onEnable: _enablePush,
@@ -444,7 +495,9 @@ class _MainShellState extends ConsumerState<_MainShell> with WidgetsBindingObser
             label: '학교',
           ),
           const NavigationDestination(icon: Icon(Icons.storefront_outlined), selectedIcon: Icon(Icons.storefront), label: '학원'),
-          const NavigationDestination(icon: Icon(Icons.local_fire_department_outlined), selectedIcon: Icon(Icons.local_fire_department), label: '인기'),
+          sajuTab
+              ? const NavigationDestination(icon: Icon(Icons.auto_awesome_outlined), selectedIcon: Icon(Icons.auto_awesome), label: '사주')
+              : const NavigationDestination(icon: Icon(Icons.local_fire_department_outlined), selectedIcon: Icon(Icons.local_fire_department), label: '인기'),
           const NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: '내정보'),
         ],
       ),

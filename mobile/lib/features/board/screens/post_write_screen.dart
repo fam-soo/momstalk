@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api_client.dart';
+import '../../../core/child_utils.dart';
 import '../../../core/main_bottom_nav.dart';
 import '../../../core/refresh_bus.dart';
 
@@ -50,7 +51,7 @@ class _PostWriteScreenState extends ConsumerState<PostWriteScreen> {
       final resp = await dio.get('/auth/me');
       final p = resp.data as Map<String, dynamic>;
       final childrenResp = await dio.get('/auth/me/children');
-      final children = (childrenResp.data as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      final children = verifiedChildren(childrenResp.data as List); // 미인증 자녀는 글 작성 대상 아님
       final activeChildId = p['active_child_id'] as int?;
       if (mounted) {
         setState(() {
@@ -63,6 +64,8 @@ class _PostWriteScreenState extends ConsumerState<PostWriteScreen> {
   }
 
   String _childLabel(Map<String, dynamic> c) {
+    final nick = childNickname(c);
+    if (nick != null) return nick;
     final schoolType = c['school_type'] as String?;
     if (schoolType == 'preschool') return '미취학';
     final grade = c['grade'] as int?;
