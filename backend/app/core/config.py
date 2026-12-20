@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     GOOGLE_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.1-flash-lite"
 
+    # 사주 성향 노트(/api/v1/saju) 기능 플래그 — 규칙표 검수·동의 문구 법률 검토 전까지 꺼 둔다.
+    # 꺼져 있으면 모든 사주 API가 404를 반환한다.
+    SAJU_ENABLED: bool = False
+
     # 카카오 로그인
     KAKAO_CLIENT_ID: str = ""           # REST API 키
     KAKAO_REDIRECT_URI: str = ""        # 앱 딥링크 (카카오 콘솔 등록 필요)

@@ -126,6 +126,11 @@ app.add_middleware(
 from app.api.v1.router import api_router  # noqa: E402
 app.include_router(api_router, prefix="/api/v1")
 
+# 사주 경로의 422에서 입력값(생년월일)을 되돌려 주지 않는다. 다른 경로는 기본 동작 그대로
+from fastapi.exceptions import RequestValidationError  # noqa: E402
+from app.api.v1.saju import saju_validation_exception_handler  # noqa: E402
+app.add_exception_handler(RequestValidationError, saju_validation_exception_handler)
+
 
 @app.get("/health")
 async def health():

@@ -1,0 +1,92 @@
+"""사주 성향 노트 API (설계: docs/SAJU_DESIGN_v0.2.md 3-2).
+
+SAJU_ENABLED가 꺼져 있으면 모든 엔드포인트가 404다. 요청 본문(생년월일)은 로그로 남기지 않는다.
+다른 사람의 자녀 ID는 존재 여부를 드러내지 않도록 404로 처리한다.
+"""
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user
+from app.core.config import settings
+from app.db import get_service_db
+from app.models.service_models import User
+from app.schemas.saju import SajuCreateResult, SajuProfileCreate, SajuProfileResponse
+from app.services.saju import profile_service
+from app.services.saju.manseryeok import ManseryeokError
+from app.services.saju.ruleset import analyze
+
+
+def _require_enabled() -> None:
+    if not settings.SAJU_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+
+router = APIRouter(prefix="/saju", tags=["saju"], dependencies=[Depends(_require_enabled)],
+                   include_in_schema=settings.SAJU_ENABLED)  # 꺼져 있으면 API 문서에도 숨김
+
+SAJU_PATH_PREFIX = "/api/v1/saju"
+
+
+async def saju_validation_exception_handler(request: Request, exc: RequestValidationError):
+    """사주 경로의 422는 입력값(input·ctx)을 되돌려 주지 않는다 — 생년월일이 응답·프록시 로그에 남지 않게.
+
+    main.py에서 앱 전역 RequestValidationError 핸들러로 등록하며, 다른 경로는 FastAPI 기본 동작 그대로다.
+    """
+    if not request.url.path.startswith(SAJU_PATH_PREFIX):
+        return await request_validation_exception_handler(request, exc)
+    errors = [{"loc": list(e.get("loc", ())), "msg": e.get("msg", ""), "type": e.get("type", "")} for e in exc.errors()]
+    return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content={"detail": errors})
+
+_CHILD_NOT_FOUND = "자녀 정보를 찾을 수 없어요."
+
+
+async def _owned_child_or_404(db: AsyncSession, user: User, child_id: int) -> None:
+    if await profile_service.get_owned_child(db, user, child_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_CHILD_NOT_FOUND)
+
+
+@router.post("/children/{child_id}/profile", response_model=SajuCreateResult)
+async def create_profile(
+    child_id: int,
+    req: SajuProfileCreate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_service_db),
+) -> SajuCreateResult:
+    await _owned_child_or_404(db, user, child_id)
+    try:
+        pillars = profile_service.calculate(req)
+    except ManseryeokError as e:
+        # 메시지에 입력값이 들어가지 않도록 만세력 모듈이 보장한다
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from None
+    if pillars.needs_time_period and req.time_period is None:
+        return SajuCreateResult(needs_time_period=True)  # 저장하지 않음. 화면에서 오전/오후를 묻는다
+    profile = await profile_service.save_profile(db, child_id, pillars, analyze(pillars))
+    return SajuCreateResult(needs_time_period=False, profile=profile_service.to_response(profile))
+
+
+@router.get("/children/{child_id}/profile", response_model=SajuProfileResponse)
+async def read_profile(
+    child_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_service_db),
+) -> SajuProfileResponse:
+    await _owned_child_or_404(db, user, child_id)
+    profile = await profile_service.get_profile(db, child_id)
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="성향 노트가 없어요.")
+    return profile_service.to_response(profile)
+
+
+@router.delete("/children/{child_id}/profile", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_profile(
+    child_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_service_db),
+) -> Response:
+    """동의 철회 = 삭제. 계산 결과와 AI 해설을 함께 지운다."""
+    await _owned_child_or_404(db, user, child_id)
+    await profile_service.delete_profile(db, child_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

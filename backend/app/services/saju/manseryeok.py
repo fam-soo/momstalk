@@ -167,7 +167,7 @@ def _to_solar_date(birth: BirthInput) -> date:
             raise ManseryeokError("윤달은 음력 입력에서만 지정할 수 있습니다.")
         try:
             return date(birth.year, birth.month, birth.day)
-        except ValueError:
+        except (ValueError, OverflowError):
             raise ManseryeokError("존재하지 않는 날짜입니다.") from None
     cal = KoreanLunarCalendar()
     if not cal.setLunarDate(birth.year, birth.month, birth.day, birth.is_leap_month):

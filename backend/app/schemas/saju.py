@@ -1,0 +1,70 @@
+"""사주 성향 노트 API 스키마 (설계: docs/SAJU_DESIGN_v0.2.md 3-2)."""
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class SajuProfileCreate(BaseModel):
+    """자녀 사주 등록 요청. 생년월일시는 계산에만 쓰고 저장·로그하지 않는다."""
+    year: int = Field(ge=1900, le=2100)  # 실제 지원 범위(1962~2050)는 만세력 모듈이 검사. 여기선 과대 정수만 차단
+    month: int = Field(ge=1, le=12)
+    day: int = Field(ge=1, le=31)
+    is_lunar: bool = False
+    is_leap_month: bool = False
+    hour: Optional[int] = Field(default=None, ge=0, le=23)  # None = 출생시각 모름
+    minute: int = Field(default=0, ge=0, le=59)
+    # 시각을 모를 때만: 오전/오후. "unknown"은 물어봤지만 모른다는 뜻(후보 2개로 저장)
+    time_period: Optional[Literal["am", "pm", "unknown"]] = None
+    province: Optional[str] = Field(default=None, max_length=10)  # 출생 시·도, None이면 서울 기준
+    agree_collection: bool  # [필수] 자녀 정보 수집·이용 동의
+    is_legal_guardian: bool  # [필수] 법정대리인 확인
+
+    @field_validator("agree_collection", "is_legal_guardian")
+    @classmethod
+    def must_agree(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("필수 동의 항목에 동의해야 성향 노트를 만들 수 있어요.")
+        return v
+
+
+class SajuPillars(BaseModel):
+    year: Optional[str]
+    month: Optional[str]
+    day: str
+    hour: Optional[str]
+
+
+class SajuTrait(BaseModel):
+    ten_god: str
+    plain_name: str
+    role: Literal["primary", "secondary"]
+    text: str
+    method: str
+    fields: list[str]
+    evidence: str
+
+
+class SajuHint(BaseModel):
+    field: Literal["management_need", "desired_style", "goals"]
+    value: str
+
+
+class SajuProfileResponse(BaseModel):
+    child_id: int
+    pillars: SajuPillars
+    month_undetermined: bool
+    year_month_candidates: list[list[str]] = []
+    five_elements: Optional[dict[str, int]]
+    traits: list[SajuTrait]
+    survey_hints: list[SajuHint]
+    message: Optional[str] = None  # 성향을 정하지 못했을 때 안내
+    has_detail: bool
+    disclaimer: str
+    engine_version: str
+    rule_set_version: str
+
+
+class SajuCreateResult(BaseModel):
+    """needs_time_period=True면 저장하지 않았다. 오전/오후를 물어 time_period를 채워 다시 보낸다."""
+    needs_time_period: bool
+    profile: Optional[SajuProfileResponse] = None
