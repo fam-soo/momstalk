@@ -33,8 +33,16 @@ def _jsonb_as_json(type_, compiler, **kw):
 
 @pytest_asyncio.fixture()
 async def env():
-    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    # 기본은 SQLite 메모리 DB. TEST_PG_URL(postgresql+asyncpg://...)을 주면 외래키를 강제하는 PostgreSQL로 검증
+    pg_url = os.environ.get("TEST_PG_URL")
+    if pg_url:
+        engine = create_async_engine(pg_url)
+    else:
+        engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     async with engine.begin() as conn:
+        if pg_url:  # users ↔ user_children 순환 FK라 drop_all 대신 스키마째 초기화
+            await conn.exec_driver_sql("DROP SCHEMA public CASCADE")
+            await conn.exec_driver_sql("CREATE SCHEMA public")
         await conn.run_sync(m.Base.metadata.create_all)
     Session = async_sessionmaker(engine, expire_on_commit=False)
     async with Session() as s:
