@@ -20,6 +20,9 @@ pytest-asyncio==0.23.6
 aiosqlite==0.20.0
 apscheduler==3.10.4
 firebase-admin==6.5.0
+# 사주 만세력 계산 — 절기 시각(lunar_python), KASI 기준 음력·윤달(korean-lunar-calendar). 둘 다 MIT
+lunar_python==1.5.0
+korean-lunar-calendar==0.4.0
 
 # 데이터 수집 파이프라인 (scripts/ 전용)
 beautifulsoup4==4.12.3
