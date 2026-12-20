@@ -52,7 +52,7 @@ async def dev_lurker_login(service_db: AsyncSession = Depends(get_db)):
 
     from sqlalchemy import select as sa_select
     from app.core.security import make_anon_id, create_refresh_token
-    from app.services.auth_service import _random_nickname
+    from app.services.auth_service import _random_anon_nickname as _random_nickname
 
     fake_phone = "01000000000"  # 개발 전용 고정 번호
     anon_id = make_anon_id(fake_phone)

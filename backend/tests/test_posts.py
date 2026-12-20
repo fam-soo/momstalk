@@ -44,7 +44,9 @@ async def test_list_posts(client, member_token):
         headers=AUTH(member_token),
     )
     assert resp.status_code == 200
-    assert isinstance(resp.json(), list)
+    data = resp.json()
+    assert isinstance(data["items"], list)
+    assert "next_cursor" in data
 
 
 @pytest.mark.asyncio
@@ -61,7 +63,7 @@ async def test_list_posts_with_search(client, member_token):
         headers=AUTH(member_token),
     )
     assert resp.status_code == 200
-    posts = resp.json()
+    posts = resp.json()["items"]
     assert any("검색테스트" in p["title"] for p in posts)
 
 
@@ -219,4 +221,5 @@ async def test_report_post(client, member_token):
 @pytest.mark.asyncio
 async def test_unauthorized_access(client):
     resp = await client.get("/api/v1/posts", params={"board_type": "free"})
-    assert resp.status_code == 401
+    # 토큰이 아예 없으면 FastAPI HTTPBearer가 403을 준다(만료·위조 토큰은 deps에서 401)
+    assert resp.status_code == 403
