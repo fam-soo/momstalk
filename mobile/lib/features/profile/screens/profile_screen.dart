@@ -71,8 +71,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('회원 탈퇴'),
         content: const Text(
-          '탈퇴하면 모든 개인정보가 즉시 삭제됩니다.\n'
-          '작성한 게시글·댓글은 익명 상태로 유지됩니다.\n\n'
+          '탈퇴하면 자녀 정보·인증 사진·알림·대화 등 개인정보가 즉시 삭제됩니다.\n'
+          '작성한 게시글·댓글·후기는 \'탈퇴한 사용자\'로 남습니다.\n\n'
           '정말 탈퇴하시겠습니까?',
         ),
         actions: [
