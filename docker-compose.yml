@@ -41,6 +41,11 @@ services:
     container_name: momstalk_backend
     env_file:
       - ./backend/.env
+    # backend/.env에 운영(Supabase) 주소가 있어도 로컬 실행은 항상 아래 로컬 컨테이너를 쓴다.
+    # environment가 env_file보다 우선한다.
+    environment:
+      DATABASE_URL: postgresql+psycopg://momstalk:momstalk_pass@db:5432/momstalk_db
+      REDIS_URL: redis://redis:6379/0
     ports:
       - "8000:8000"
     depends_on:
