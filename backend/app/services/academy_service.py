@@ -824,11 +824,8 @@ async def recommend_academies(user: User, req: RecommendationRequest, db: AsyncS
     # regions(복수)가 오면 그걸 우선 사용 — 검색 필터처럼 기본 지역 + 추가 지역을
     # 선택할 수 있게 하기 전에는 region(단일)만 있어서 다른 지역 학원까지 섞여
     # 나오는 문제가 있었다(빈 문자열이면 필터 자체가 적용 안 됨).
-    regions = [r for r in (req.regions or []) if r] or (
-        [req.region] if req.region else
-        ([child.region] if child.region else
-         ([user.region] if user.region else []))
-    )
+    # 스키마가 regions 또는 region 중 하나는 보장한다(자녀/사용자 지역 대체는 제거).
+    regions = [r for r in (req.regions or []) if r] or ([req.region] if req.region else [])
 
     filters = []
     # Academy.school_type은 NEIS 원본 REALM_SC_NM(학원 "계열명" — 보습/예능/국제화
