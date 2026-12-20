@@ -34,6 +34,16 @@ from app.services import social_auth_service, capture_service, invite_service
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _debug_only() -> None:
+    """운영(DEBUG=false)에서는 404. 앱이 쓰지 않는 레거시·개발용 경로를 막는다.
+
+    SMS 가입 경로는 카카오 로그인 전환 후 앱에서 쓰지 않지만 운영에서 열려 있었다
+    (인증코드 검증에 시도 횟수 제한이 없어 무차별 대입 위험, 문자 발송 악용 위험).
+    """
+    if not settings.DEBUG:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+
 @router.post("/dev/lurker-login", response_model=TokenResponse, include_in_schema=settings.DEBUG)
 async def dev_lurker_login(service_db: AsyncSession = Depends(get_db)):
     """[개발 전용] lurker 상태로 즉시 로그인 — 눈팅 모드 UX 테스트용. DEBUG=true 일 때만 동작."""
@@ -129,14 +139,16 @@ async def dev_login(
     return TokenResponse(access_token=access_token, refresh_token=refresh_token)
 
 
-@router.post("/sms/send", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/sms/send", status_code=status.HTTP_204_NO_CONTENT,
+             dependencies=[Depends(_debug_only)], include_in_schema=settings.DEBUG)
 async def send_sms(req: SendSmsRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """SMS 인증코드 발송. 개발 모드에서는 콘솔에 출력."""
     await RateLimit.sms(request)
     await sms_service.send_verification_code(req.phone_number, db)
 
 
-@router.post("/sms/verify", response_model=VerifySmsResponse)
+@router.post("/sms/verify", response_model=VerifySmsResponse,
+             dependencies=[Depends(_debug_only)], include_in_schema=settings.DEBUG)
 async def verify_sms(req: VerifySmsRequest, db: AsyncSession = Depends(get_db)):
     """SMS 코드 검증 → 학부모 인증에 쓸 단기 sms_token 반환."""
     try:
@@ -146,7 +158,8 @@ async def verify_sms(req: VerifySmsRequest, db: AsyncSession = Depends(get_db)):
     return VerifySmsResponse(sms_token=token)
 
 
-@router.post("/parent/verify", response_model=TokenResponse)
+@router.post("/parent/verify", response_model=TokenResponse,
+             dependencies=[Depends(_debug_only)], include_in_schema=settings.DEBUG)
 async def verify_parent(
     req: ParentVerifyRequest,
     db: AsyncSession = Depends(get_db),
@@ -412,7 +425,8 @@ async def capture_upload(
     )
 
 
-@router.post("/capture/submit", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/capture/submit", status_code=status.HTTP_204_NO_CONTENT,
+             dependencies=[Depends(_debug_only)], include_in_schema=settings.DEBUG)
 async def capture_submit(
     req: CaptureSubmitRequest,
     user: User = Depends(get_current_user),
