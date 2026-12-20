@@ -1,3 +1,4 @@
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -22,6 +23,7 @@ from app.schemas.academy import (
 from app.services import academy_service
 
 router = APIRouter(prefix="/academies", tags=["academies"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("/review-quota", response_model=AcademyUnlockQuota)
@@ -53,6 +55,9 @@ async def recommend_academies(
 ):
     """학원 추천받기 — 5단계 설문 기반 규칙 매칭. 완전 무관한 학원은 결과에서 제외."""
     await RateLimit.academy_search(request)
+    if req.saju_hint_fields:
+        # 힌트 채택률 측정용. 칸 이름만 남기고 사용자·자녀 식별 정보는 남기지 않는다
+        logger.info("saju_hint_used fields=%s", ",".join(req.saju_hint_fields))
     try:
         return await academy_service.recommend_academies(user, req, db)
     except ValueError as e:

@@ -157,6 +157,17 @@ class RecommendationRequest(BaseModel):
     region: Optional[str] = None                        # 레거시 단일 지역 (regions 없을 때 fallback)
     regions: list[str] = []                             # 검색 대상 지역 (기본 지역 + 추가 선택, 복수)
     child_id: int                                       # 추천 대상 자녀 (필수 — 학교급 필터링에 사용)
+    # 보호자가 '사주 참고' 힌트를 눌러 채운 설문 칸 이름. 점수 계산에는 쓰지 않고
+    # 결과 근거 표시·힌트 채택률 측정용으로만 받는다(선택 필드 — 기존 클라이언트 영향 없음)
+    saju_hint_fields: list[str] = []
+
+    @field_validator("saju_hint_fields")
+    @classmethod
+    def check_saju_hint_fields(cls, v: list[str]) -> list[str]:
+        allowed = {"management_need", "desired_style", "goals"}
+        if not set(v) <= allowed:
+            raise ValueError("saju_hint_fields는 management_need, desired_style, goals만 허용돼요.")
+        return sorted(set(v))
 
     @field_validator("subjects")
     @classmethod

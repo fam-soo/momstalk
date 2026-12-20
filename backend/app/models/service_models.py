@@ -72,6 +72,38 @@ class UserChild(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class ChildSajuProfile(Base):
+    """자녀 사주 성향 노트(설계: docs/SAJU_DESIGN_v0.2.md 4장).
+
+    원본 생년월일·출생시각·출생지는 저장하지 않는다. 다만 네 기둥만으로도 생년월일을
+    역산할 수 있으므로 이 테이블 전체를 개인정보로 취급한다 — 관리자 화면 노출 금지,
+    게시글·닉네임·후기와 연결 조회 금지. 사주에서 나온 성향은 user_children.student_traits
+    (보호자 관찰 데이터)에 섞지 않고 여기에만 둔다.
+    """
+    __tablename__ = "child_saju_profile"
+
+    id = Column(Integer, primary_key=True)
+    child_id = Column(Integer, ForeignKey("user_children.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    # 출생시각 모름 + 절기일이면 연·월주가 확정되지 않아 None, 후보는 year_month_candidates에
+    year_pillar = Column(String(2), nullable=True)
+    month_pillar = Column(String(2), nullable=True)
+    day_pillar = Column(String(2), nullable=False)
+    hour_pillar = Column(String(2), nullable=True)
+    year_month_candidates = Column(JSONB, nullable=True)  # [["癸卯", "乙丑"], ["甲辰", "丙寅"]]
+    five_elements = Column(JSONB, nullable=True)          # {"목": 1, "화": 3, ...}
+    ten_gods_summary = Column(JSONB, nullable=True)       # 십성 점유율 {"상관": 0.3333, ...}
+    trait_candidates = Column(JSONB, nullable=False)      # [{"ten_god", "role", "share", "rule_ids"}]
+    survey_hints = Column(JSONB, nullable=False)          # [{"field", "value", "source", "rule_id"}]
+    detail_text = Column(Text, nullable=True)             # AI 상세 해설(해금 시 생성)
+    detail_generated_at = Column(DateTime, nullable=True)
+    engine_version = Column(String(40), nullable=False)
+    rule_set_version = Column(String(40), nullable=False)
+    consent_version = Column(String(40), nullable=False)
+    consent_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 class UserFcmToken(Base):
     """기기별 FCM 푸시 토큰. 한 계정이 여러 기기(모바일/PC 웹 등)에서 동시에
     알림을 받을 수 있도록 users.fcm_token(단일 컬럼, deprecated) 대신 사용."""
