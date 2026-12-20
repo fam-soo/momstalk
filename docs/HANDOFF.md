@@ -1,6 +1,18 @@
-# HANDOFF — 사주 성향 노트 기능
+# HANDOFF — 사주 성향 노트 기능 (+ 보안·개인정보 정비)
 
-최종 갱신: 2026-12-20 · 브랜치 `feature/saju-manseryeok` (push 안 함)
+최종 갱신: 2026-12-20 · 사주: `feature/saju-manseryeok`(PR #1) → `feature/saju-backend`(로컬 커밋, push 안 함)
+
+## 0. 진행 중인 별도 작업 (2026-12-20 추가)
+
+| 항목 | 상태 | 다음 |
+| --- | --- | --- |
+| 레거시 SMS 가입·개발용 캡처 API 운영 차단 | PR #2 **머지·배포 완료**, 운영 404 확인 | `rate_limit._client_ip`의 X-Forwarded-For 첫 값 사용(위조 시 제한 우회 가능성, 미확인) 검토 |
+| 회원 탈퇴 = 개인정보 즉시 삭제, 글·댓글·후기는 '탈퇴한 사용자'로 유지 | PR #3 **배포 승인 대기**(리뷰 반영, SQLite·PostgreSQL 테스트 10개 통과) | 머지 후 이미 탈퇴한 계정의 잔존 데이터 일회성 정리(운영 DB — 승인 필요), `/auth/refresh`에 정지 계정 검사 추가 검토 |
+| Vercel 웹 배포 실패 | 원인: GitHub Secret `VERCEL_TOKEN` 만료·폐기. 사이트는 이전 배포로 정상 | 사용자가 토큰 재발급·시크릿 갱신 → 실패 런 재실행 |
+| 개인정보처리방침 전면 수정 | 실태 조사 완료(처리방침 거의 전 항목이 실제와 다름), 서비스 리전 확인 대기 | 리전 확인 후 초안(`privacy_screen.dart`) — 법률 검토 전 배포 금지 |
+| 기타 발견 | 기존 `tests/conftest.py`가 없는 `get_auth_db`를 import해 기존 테스트 전체 실행 불가, `.dockerignore` 없음(로컬 이미지에 `.env` 포함), docker-compose backend가 `backend/.env` 사용(운영 DB 주소면 로컬 실행이 운영에 씀) | 별도 정리 |
+
+검증 환경: scratchpad의 `momstalk-py312-test` 이미지(Python 3.12 + requirements 고정 버전, 코드·.env 미포함)로 테스트, 임시 Postgres 컨테이너로 마이그레이션·탈퇴 검증.
 
 새 세션은 이 문서 → [SAJU_DESIGN_v0.2.md](SAJU_DESIGN_v0.2.md) → [SAJU_RULESET_v1.md](SAJU_RULESET_v1.md) 순서로 읽고 시작한다.
 
@@ -18,7 +30,7 @@
 | 2-1. 검증 자료 | 완료, 커밋 | `docs/saju-verification/` (sajupy 불합격 근거, 1962~2050 전수 대조 불일치 0건) |
 | 3. 규칙표 v1 | 초안 완료, 커밋, **명리 검수 대기** | `docs/SAJU_RULESET_v1.md`, 시뮬레이션 `docs/saju-verification/simulate_ruleset_v1.py` |
 | 4. 예시 화면 | **초안 완료, 승인 대기** | 디자인 캔버스(아래 링크): 소개 → 입력·동의 → 성향 노트 결과 → 설문 3단계 힌트 |
-| 5. 백엔드(모델·Alembic 0045·API) | 미착수 | 규칙표 검수·화면 승인 후 |
+| 5. 백엔드(모델·Alembic 0045·API) | **완료(기능 플래그 꺼짐)**, `feature/saju-backend` 커밋 `5d82763`·`ca6132f` | 규칙 엔진(`ruleset.py`+`rule_set_v1.json`), `/api/v1/saju`(SAJU_ENABLED=false면 404·문서 비노출), 0045. 테스트 67개(로컬·Py3.12), PostgreSQL 마이그레이션 검증. 독립 리뷰 지적 반영 |
 | 6~8. Flutter, AI 해설·후기 해금, 지표 | 미착수 | |
 
 커밋: `d4c026a` 모듈 → `3ce158e` 검증 자료 → `24082a2` 설계서 → `fcb6b62` 규칙표 → 동의 초안 → 핸드오프(이 문서). 사주 관련 미커밋 파일 없음.
