@@ -272,6 +272,9 @@ async def delete_account(
     """회원 탈퇴. 개인정보는 즉시 삭제, 글·댓글·후기는 '탈퇴한 사용자'로 유지 (account_deletion_service 참고)."""
     from app.services import account_deletion_service
 
+    if user.is_admin:
+        # 관리자 로그인 정보까지 지워져 관리자 기능이 잠길 수 있어 막는다
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="관리자 계정은 앱에서 탈퇴할 수 없습니다.")
     await account_deletion_service.delete_account(db, user)
 
 

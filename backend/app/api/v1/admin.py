@@ -457,6 +457,10 @@ async def unban_user(
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="유저를 찾을 수 없습니다.")
+    from app.services.account_deletion_service import is_withdrawn
+    if is_withdrawn(user):
+        # 탈퇴 계정도 is_banned=True라 정지 해제하면 옛 토큰으로 되살아난다
+        raise HTTPException(status_code=409, detail="탈퇴한 계정은 정지 해제할 수 없습니다.")
     user.is_banned = False
     user.suspended_until = None
     db.add(AdminAction(admin_id=admin.id, action_type="unban", target_type="user", target_id=user_id))
@@ -745,15 +749,18 @@ async def get_stats(
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     week_ago = now - timedelta(days=7)
 
-    total_users = (await db.execute(select(func.count(User.id)))).scalar()
+    # 탈퇴 계정(anon_id 'deleted_' 접두어)은 회원·정지 통계에서 뺀다
+    from sqlalchemy import or_ as _or
+    active = _or(User.anon_id.is_(None), ~User.anon_id.startswith("deleted_"))
+    total_users = (await db.execute(select(func.count(User.id)).where(active))).scalar()
     member_count = (await db.execute(
-        select(func.count(User.id)).where(User.member_grade == "member")
+        select(func.count(User.id)).where(User.member_grade == "member", active)
     )).scalar()
     lurker_count = (await db.execute(
-        select(func.count(User.id)).where(User.member_grade == "lurker")
+        select(func.count(User.id)).where(User.member_grade == "lurker", active)
     )).scalar()
     banned_count = (await db.execute(
-        select(func.count(User.id)).where(User.is_banned == True)
+        select(func.count(User.id)).where(User.is_banned == True, active)
     )).scalar()
     suspended_count = (await db.execute(
         select(func.count(User.id)).where(User.suspended_until > now)

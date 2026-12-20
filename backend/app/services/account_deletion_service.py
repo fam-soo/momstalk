@@ -16,6 +16,7 @@ from app.models.service_models import (
 )
 
 DELETED_NICKNAME = "탈퇴한 사용자"
+WITHDRAWN_ANON_PREFIX = "deleted_"  # 탈퇴 계정 표시(별도 상태 컬럼이 없어 anon_id 접두어로 구분)
 
 
 async def delete_account(db: AsyncSession, user: User) -> None:
@@ -27,6 +28,9 @@ async def delete_account(db: AsyncSession, user: User) -> None:
     # FK(users.active_child_id → user_children) 먼저 끊는다
     user.active_child_id = None
     await db.flush()
+
+    # 다른 사람 알림함에 남은 탈퇴자 흔적(DM 본문·닉네임, 비익명 댓글 닉네임)부터 지운다
+    await _delete_others_notifications(db, uid)
 
     conversation_ids = select(Conversation.id).where(or_(Conversation.user_a_id == uid, Conversation.user_b_id == uid))
     await db.execute(delete(DirectMessage).where(DirectMessage.conversation_id.in_(conversation_ids)))
@@ -43,13 +47,17 @@ async def delete_account(db: AsyncSession, user: User) -> None:
     if old_anon_id:
         await db.execute(delete(ParentVerification).where(ParentVerification.anon_id == old_anon_id))
 
-    # 남는 글의 표시 이름·자녀 배지 제거
-    await db.execute(update(Post).where(Post.author_id == uid).values(nickname_snapshot=DELETED_NICKNAME, child_ids=None))
-    await db.execute(update(Comment).where(Comment.author_id == uid).values(nickname_snapshot=DELETED_NICKNAME))
-    await db.execute(update(AcademyReview).where(AcademyReview.author_id == uid).values(nickname_snapshot=DELETED_NICKNAME))
+    # 남는 글의 표시 이름·자녀 배지 제거. 익명 글은 원래 표시 이름이 없으므로 그대로 둔다
+    # (익명 글에 '탈퇴한 사용자'가 보이면 작성자의 탈퇴 사실이 드러난다)
+    await db.execute(update(Post).where(Post.author_id == uid).values(child_ids=None))
+    for model in (Post, Comment, AcademyReview):
+        await db.execute(
+            update(model).where(model.author_id == uid, model.is_anonymous.isnot(True))
+            .values(nickname_snapshot=DELETED_NICKNAME)
+        )
 
     # users 행 식별 정보 제거
-    user.anon_id = f"deleted_{uid}"
+    user.anon_id = f"{WITHDRAWN_ANON_PREFIX}{uid}"
     user.nickname = DELETED_NICKNAME
     user.kakao_id = None
     user.certified_nickname = None
@@ -66,3 +74,41 @@ async def delete_account(db: AsyncSession, user: User) -> None:
     user.last_login_at = None
     user.is_banned = True  # 탈퇴 계정의 토큰 재사용 방지(get_current_user에서 403)
     await db.commit()
+
+
+def is_withdrawn(user: User) -> bool:
+    return bool(user.anon_id and user.anon_id.startswith(WITHDRAWN_ANON_PREFIX))
+
+
+async def _delete_others_notifications(db: AsyncSession, uid: int) -> None:
+    """DM 알림(제목에 탈퇴자 닉네임, 본문에 메시지)과 탈퇴자 비익명 댓글 알림(본문에 닉네임)을 지운다.
+
+    data는 JSON이라 DB 종류마다 필터 문법이 달라, 후보를 좁혀 읽은 뒤 Python에서 고른다.
+    """
+    convs = (await db.execute(
+        select(Conversation.id, Conversation.user_a_id, Conversation.user_b_id)
+        .where(or_(Conversation.user_a_id == uid, Conversation.user_b_id == uid))
+    )).all()
+    conv_ids = {str(c.id) for c in convs}
+    partners = {c.user_b_id if c.user_a_id == uid else c.user_a_id for c in convs}
+
+    comment_rows = (await db.execute(
+        select(Comment.id, Comment.post_id).where(Comment.author_id == uid, Comment.is_anonymous.isnot(True))
+    )).all()
+    comment_ids = {str(c.id) for c in comment_rows}
+    post_authors = set((await db.execute(
+        select(Post.author_id).where(Post.id.in_({c.post_id for c in comment_rows}))
+    )).scalars().all()) if comment_rows else set()
+
+    targets: list[int] = []
+    for kind, owners, key, wanted in (("dm", partners, "conversation_id", conv_ids),
+                                      ("comment", post_authors, "comment_id", comment_ids)):
+        if not owners or not wanted:
+            continue
+        rows = (await db.execute(
+            select(Notification.id, Notification.data)
+            .where(Notification.type == kind, Notification.user_id.in_(owners))
+        )).all()
+        targets += [r.id for r in rows if str((r.data or {}).get(key)) in wanted]
+    if targets:
+        await db.execute(delete(Notification).where(Notification.id.in_(targets)))

@@ -56,7 +56,7 @@ async def env():
         await s.flush()
         me.active_child_id = child.id
         post = m.Post(author_id=me.id, board_type="free", title="제목", content="본문", nickname_snapshot="지혜로운학부모1",
-                      child_ids=[child.id])
+                      child_ids=[child.id], is_anonymous=False)
         s.add(post)
         await s.flush()
         others_post = m.Post(author_id=other.id, board_type="free", title="남의 글", content="본문", nickname_snapshot="다른학부모")
@@ -72,9 +72,21 @@ async def env():
                             school_type="elementary", expires_at=datetime(2099, 1, 1))
         s.add(link)
         await s.flush()
+        my_comment = m.Comment(post_id=others_post.id, author_id=me.id, content="댓글", nickname_snapshot="지혜로운학부모1",
+                               is_anonymous=False)
+        anon_post = m.Post(author_id=me.id, board_type="free", title="익명 글", content="본문", is_anonymous=True)
+        s.add_all([my_comment, anon_post])
+        await s.flush()
+        ids_extra = {"anon_post": anon_post.id}
         s.add_all([
-            m.Comment(post_id=others_post.id, author_id=me.id, content="댓글", nickname_snapshot="지혜로운학부모1"),
-            m.AcademyReview(academy_id=academy.id, author_id=me.id, review_text="좋아요", rating=5, nickname_snapshot="지혜로운학부모1"),
+            # 다른 사람 알림함의 탈퇴자 흔적(지워져야 함)과 무관한 알림(남아야 함)
+            m.Notification(user_id=other.id, type="dm", title="지혜로운학부모1님의 메시지", body="안녕",
+                           data={"type": "dm", "conversation_id": str(conv.id)}),
+            m.Notification(user_id=other.id, type="comment", title="새 댓글이 달렸어요", body="지혜로운학부모1: 댓글",
+                           data={"type": "comment", "post_id": str(others_post.id), "comment_id": str(my_comment.id)}),
+            m.Notification(user_id=other.id, type="comment", title="새 댓글이 달렸어요", body="누군가: 다른 댓글",
+                           data={"type": "comment", "post_id": str(others_post.id), "comment_id": "99999"}),
+            m.AcademyReview(academy_id=academy.id, author_id=me.id, review_text="좋아요", rating=5, nickname_snapshot="지혜로운학부모1", is_anonymous=False),
             m.AcademyReviewUnlock(user_id=me.id, academy_id=academy.id),
             m.AuthCapture(user_id=me.id, image_data=b"\x89PNG", status="pending"),
             m.UserFcmToken(user_id=me.id, token="fcm-1"),
@@ -87,7 +99,7 @@ async def env():
             m.ParentVerification(anon_id="anon-me", school_code="X", school_name="X", grade=3, class_num=2, school_type="elementary"),
         ])
         await s.commit()
-        ids = {"me": me.id, "other": other.id, "post": post.id}
+        ids = {"me": me.id, "other": other.id, "post": post.id, **ids_extra}
 
     app = FastAPI()
     app.include_router(auth.router, prefix="/api/v1")
@@ -147,3 +159,31 @@ async def test_other_users_data_untouched(env):
         other = await s.get(m.User, ids["other"])
         assert other.kakao_id == "999" and other.nickname == "다른학부모" and not other.is_banned
         assert await _count(s, m.Post, m.Post.author_id == ids["other"]) == 1
+
+
+async def test_traces_in_others_notifications_removed(env):
+    client, Session, ids = env
+    await client.delete("/api/v1/auth/me")
+    async with Session() as s:
+        left = (await s.execute(select(m.Notification).where(m.Notification.user_id == ids["other"]))).scalars().all()
+    assert [n.body for n in left] == ["누군가: 다른 댓글"]  # DM·탈퇴자 댓글 알림만 지워짐
+
+
+async def test_anonymous_post_keeps_no_display_name(env):
+    client, Session, ids = env
+    await client.delete("/api/v1/auth/me")
+    async with Session() as s:
+        anon = await s.get(m.Post, ids["anon_post"])
+    assert anon.nickname_snapshot is None  # '탈퇴한 사용자'가 보이면 익명 작성자의 탈퇴가 드러남
+
+
+async def test_admin_cannot_delete_self(env):
+    client, Session, ids = env
+    async with Session() as s:
+        me = await s.get(m.User, ids["me"])
+        me.is_admin = True
+        await s.commit()
+    resp = await client.delete("/api/v1/auth/me")
+    assert resp.status_code == 403
+    async with Session() as s:
+        assert (await s.get(m.User, ids["me"])).kakao_id == "123456"
