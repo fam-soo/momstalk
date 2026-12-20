@@ -4,7 +4,7 @@
 """
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, Numeric, SmallInteger, String, Text, JSON
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, Numeric, SmallInteger, String, Text, JSON, true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, relationship
 
@@ -69,6 +69,9 @@ class UserChild(Base):
     subject_levels = Column(JSONB, nullable=True)
     # 학원 추천받기 설문 3단계 — 숙제 허용치: "30분"|"60분"|"90분"|"120분"|"상관없음"
     homework_tolerance = Column(String(20), nullable=True)
+    # false = 사주 탭에서 학교 인증 없이 만든 "미인증 자녀". 게시판 뱃지·학원 후기·집계·진급 대상이 아니다.
+    nickname = Column(String(10), nullable=True)  # 미인증 자녀 별칭(실명 아님)
+    is_verified = Column(Boolean, nullable=False, default=True, server_default=true())
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

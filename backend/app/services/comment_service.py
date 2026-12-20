@@ -55,7 +55,7 @@ async def create_comment(
 
     children_by_user: dict = {}
     if post_obj and post_obj.board_type in SCHOOL_GATED_BOARDS and post_obj.school_code:
-        children_result = await db.execute(select(UserChild).where(UserChild.user_id == user.id))
+        children_result = await db.execute(select(UserChild).where(UserChild.user_id == user.id, UserChild.is_verified.is_(True)))
         children_by_user[user.id] = children_result.scalars().all()
 
     response = CommentResponse(
@@ -157,7 +157,7 @@ async def list_comments(post_id: int, user: User, db: AsyncSession) -> list[Comm
 
     children_by_user: dict = {}
     if post and post.board_type in SCHOOL_GATED_BOARDS and post.school_code and all_author_ids:
-        children_result = await db.execute(select(UserChild).where(UserChild.user_id.in_(all_author_ids)))
+        children_result = await db.execute(select(UserChild).where(UserChild.user_id.in_(all_author_ids), UserChild.is_verified.is_(True)))
         for child in children_result.scalars():
             children_by_user.setdefault(child.user_id, []).append(child)
 

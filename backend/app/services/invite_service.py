@@ -115,16 +115,21 @@ async def use_invite(token: str, user: User, grade: int, class_num: int | None, 
             existing_child.class_num = class_num
         child = existing_child
     else:
-        child = UserChild(
-            user_id=user.id,
-            school_code=link.school_code,
-            school_name=link.school_name,
-            school_type=link.school_type,
-            grade=grade,
-            class_num=class_num,
-            region=user.region,
+        from app.services.capture_service import promote_unverified_child
+        child = await promote_unverified_child(
+            user, link.school_code, link.school_name, grade, class_num, link.school_type, user.region, db,
         )
-        db.add(child)
+        if child is None:
+            child = UserChild(
+                user_id=user.id,
+                school_code=link.school_code,
+                school_name=link.school_name,
+                school_type=link.school_type,
+                grade=grade,
+                class_num=class_num,
+                region=user.region,
+            )
+            db.add(child)
         await db.flush()
 
     # active_child가 없으면 방금 추가한 자녀를 활성으로 설정

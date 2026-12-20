@@ -22,6 +22,43 @@ from app.services.notification_service import notify_user
 _ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/heic", "image/heif"}
 
 
+async def promote_unverified_child(
+    user: User,
+    school_code: str | None,
+    school_name: str | None,
+    grade: int | None,
+    class_num: int | None,
+    school_type: str | None,
+    region: str | None,
+    db: AsyncSession,
+    expected_entry_year: int | None = None,
+) -> UserChild | None:
+    """학교급·학년이 모두 같은 미인증 자녀를 인증 자녀로 승격한다(사주 노트·별칭이 그 행에 남도록).
+
+    형제가 있을 때 다른 아이의 사주 노트가 붙지 않도록, 학교급·학년이 정확히 맞을 때만 승격한다
+    (여럿이면 가장 오래된 것). 맞는 게 없으면 None → 호출부가 새 자녀를 만든다."""
+    if not school_type:
+        return None
+    rows = (await db.execute(
+        select(UserChild)
+        .where(UserChild.user_id == user.id, UserChild.is_verified.is_(False))
+        .order_by(UserChild.id)
+    )).scalars().all()
+    child = next((c for c in rows if c.school_type == school_type and c.grade == grade), None)
+    if child is None:
+        return None
+    child.school_type = school_type
+    child.school_code = school_code
+    child.school_name = school_name
+    child.grade = grade
+    child.class_num = class_num
+    child.region = region or child.region or user.region
+    if expected_entry_year:
+        child.expected_entry_year = expected_entry_year
+    child.is_verified = True
+    return child
+
+
 async def _upsert_child(
     user: User,
     school_code: str | None,
@@ -69,17 +106,21 @@ async def _upsert_child(
             existing.expected_entry_year = expected_entry_year
         child = existing
     else:
-        child = UserChild(
-            user_id=user.id,
-            school_code=school_code,
-            school_name=school_name,
-            grade=grade,
-            class_num=class_num,
-            school_type=school_type or None,
-            region=region or user.region,
-            expected_entry_year=expected_entry_year,
+        child = await promote_unverified_child(
+            user, school_code, school_name, grade, class_num, school_type, region, db, expected_entry_year,
         )
-        db.add(child)
+        if child is None:
+            child = UserChild(
+                user_id=user.id,
+                school_code=school_code,
+                school_name=school_name,
+                grade=grade,
+                class_num=class_num,
+                school_type=school_type or None,
+                region=region or user.region,
+                expected_entry_year=expected_entry_year,
+            )
+            db.add(child)
         await db.flush()
     if not user.active_child_id:
         user.active_child_id = child.id

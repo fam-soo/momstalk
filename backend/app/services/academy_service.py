@@ -686,7 +686,7 @@ async def list_reviews(academy_id: int, user: User, db: AsyncSession, exclude_pr
 
     out = []
     for review, author in rows:
-        if exclude_preschool and author and author.active_child and author.active_child.school_type == "preschool":
+        if exclude_preschool and author and author.active_child and author.active_child.is_verified and author.active_child.school_type == "preschool":
             continue
         is_own = bool(author and author.id == user.id)
         # 학원이 잠겨 있으면 기본 소개(seed) + 사용자 후기 모두 가림 처리
@@ -700,6 +700,8 @@ async def list_reviews(academy_id: int, user: User, db: AsyncSession, exclude_pr
             if not review.is_anonymous:
                 author_display = review.nickname_snapshot or author.nickname
             active = author.active_child
+            if active and not active.is_verified:
+                active = None  # 미인증 자녀 정보는 후기 작성자 정보에 쓰지 않는다
             school_name = (active.school_name if active else None) or author.school_name
             grade = (active.grade if active else None) or author.grade
 

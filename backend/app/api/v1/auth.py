@@ -27,7 +27,7 @@ from app.schemas.auth import (
     VerifySmsRequest,
     VerifySmsResponse,
 )
-from app.schemas.user import UpdateNicknameRequest, UpdateProfileRequest, UserProfile, AddChildRequest, ChildProfile, LearningGoalsUpdate
+from app.schemas.user import UpdateNicknameRequest, UpdateProfileRequest, UserProfile, AddChildRequest, ChildProfile, LearningGoalsUpdate, UnverifiedChildCreate
 from app.services import auth_service, sms_service
 from app.services import social_auth_service, capture_service, invite_service
 
@@ -200,7 +200,9 @@ def _user_profile_with_active_child(user: User) -> UserProfile:
     내정보에서 선택한 자녀와 무관하게 예전 자녀 기준으로 보이는 문제가
     생기므로, 모든 프로필 응답에서 activeChild 기준으로 통일한다.
     """
+    from app.services.saju.access import saju_enabled_for
     profile = UserProfile.model_validate(user)
+    profile.saju_enabled = saju_enabled_for(user.id)
     active = user.active_child
     if active:
         profile.region = active.region or profile.region
@@ -616,6 +618,36 @@ async def add_child(
     return child
 
 
+@router.post("/me/children/unverified", response_model=ChildProfile, status_code=status.HTTP_201_CREATED)
+async def add_unverified_child(
+    req: UnverifiedChildCreate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """미인증 자녀 등록 — 사주 성향 노트 전용. 로그인만 필요(lurker 가능).
+
+    학교 인증 전이라 active_child_id는 바꾸지 않는다(게시판·학원 후기 등은 인증 자녀 기준).
+    자녀 총합 한도는 add_child와 같다(5명). 사주 정보는 이후 사주 API로 따로 입력한다."""
+    from app.services.saju.access import saju_enabled_for
+    if not saju_enabled_for(user.id):  # 사주 전용 기능 — 비공개 상태에선 존재를 드러내지 않는다
+        raise HTTPException(status_code=404, detail="Not Found")
+    if len(user.children) >= 5:
+        raise HTTPException(status_code=400, detail="자녀는 최대 5명까지 등록할 수 있습니다.")
+
+    child = UserChild(
+        user_id=user.id,
+        nickname=req.nickname,
+        school_type=req.school_type,
+        grade=req.grade,
+        region=req.region,
+        is_verified=False,
+    )
+    db.add(child)
+    await db.commit()
+    await db.refresh(child)
+    return child
+
+
 @router.patch("/me/children/{child_id}", response_model=ChildProfile)
 async def update_child(
     child_id: int,
@@ -627,6 +659,8 @@ async def update_child(
     child = next((c for c in user.children if c.id == child_id), None)
     if not child:
         raise HTTPException(status_code=404, detail="자녀 정보를 찾을 수 없습니다.")
+    if not child.is_verified:
+        raise HTTPException(status_code=400, detail="학교 인증 전 자녀의 학교 정보는 인증 절차로만 채울 수 있습니다.")
 
     child.school_code = req.school_code
     child.school_name = req.school_name
@@ -677,7 +711,7 @@ async def delete_child(
 
     if user.active_child_id == child_id:
         # 다른 자녀로 전환
-        other = next((c for c in user.children if c.id != child_id), None)
+        other = next((c for c in user.children if c.id != child_id and c.is_verified), None)
         user.active_child_id = other.id if other else None
 
     await db.delete(child)
@@ -694,6 +728,8 @@ async def set_active_child(
     child = next((c for c in user.children if c.id == child_id), None)
     if not child:
         raise HTTPException(status_code=404, detail="자녀 정보를 찾을 수 없습니다.")
+    if not child.is_verified:
+        raise HTTPException(status_code=400, detail="학교 인증 전 자녀는 활성 자녀로 선택할 수 없습니다.")
 
     user.active_child_id = child_id
     await db.commit()
