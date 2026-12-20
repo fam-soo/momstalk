@@ -3,6 +3,8 @@ NEIS(교육부 나이스 오픈 API) 학교 검색 서비스.
 API 키가 없으면 더미 데이터를 반환해 개발을 계속할 수 있게 한다.
 sample key 사용 시 pSize 최대 5 고정 (NEIS 정책).
 """
+import logging
+
 import httpx
 from typing import Optional
 
@@ -16,6 +18,8 @@ SCHOOL_TYPE_MAP = {
 }
 
 SCHOOL_TYPE_KR = {v: k for k, v in SCHOOL_TYPE_MAP.items()}
+
+logger = logging.getLogger(__name__)
 
 NEIS_ENDPOINT = "https://open.neis.go.kr/hub/schoolInfo"
 
@@ -150,21 +154,31 @@ async def search_schools(
                 page += 1
                 if page > 10:
                     break
-    except Exception:
-        return _dummy_schools(keyword, region_code, school_type, district_filter)
+    except Exception as exc:
+        # 실키 환경에서 가짜 학교(더미)를 돌려주면 잘못된 데이터가 노출되므로 빈 결과로 처리
+        logger.warning(
+            "NEIS 학교 검색 실패: %s (keyword=%r, region_code=%r, school_type=%r, district=%r)",
+            type(exc).__name__, keyword, region_code, school_type, district_filter,
+        )
+        return []
 
     results = []
     for row in all_rows:
-        school_type_kr = row.get("SCHUL_KND_SC_NM", "")
+        school_type_kr = row.get("SCHUL_KND_SC_NM") or ""
         st = SCHOOL_TYPE_MAP.get(school_type_kr)
         if not st:
             continue
-        address = row.get("ORG_RDNMA", "")
+        # NEIS가 필드를 null로 주면 pydantic 검증 오류(500)가 나므로 빈 문자열로 정규화
+        address = row.get("ORG_RDNMA") or ""
+        code = row.get("SD_SCHUL_CODE") or ""
+        name = row.get("SCHUL_NM") or ""
+        if not code or not name:
+            continue
         if district_filter and district_filter not in address:
             continue
         results.append(SchoolSearchResult(
-            school_code=row.get("SD_SCHUL_CODE", ""),
-            school_name=row.get("SCHUL_NM", ""),
+            school_code=code,
+            school_name=name,
             school_type=st,
             address=address,
             region=_extract_district(address),
@@ -312,7 +326,7 @@ def _dummy_schools(
     district = district_filter or (region_label[:3] if not keyword else "")
     prefix = keyword or district or region_label[:2]
 
-    types = [school_type] if school_type else ["elementary", "middle", "high"]
+    types = [school_type] if school_type in SCHOOL_TYPE_KR else ["elementary", "middle", "high"]
     results = []
     for t in types:
         type_kr = SCHOOL_TYPE_KR[t]
