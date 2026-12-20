@@ -7,12 +7,25 @@
         await RateLimit.sms(req)
         ...
 """
+import logging
 import time
 from typing import Optional
 
 from fastapi import HTTPException, Request, status
 
 _redis = None
+_logger = logging.getLogger("app.rate_limit")
+_WARN_INTERVAL_SEC = 60.0
+_last_redis_warn = 0.0
+
+
+def _warn_redis_unavailable(reason: str) -> None:
+    """Redis 장애 시 제한이 생략(fail-open)된다는 경고. 요청마다 찍히면 로그가 폭주하므로 60초에 1회."""
+    global _last_redis_warn
+    now = time.monotonic()
+    if now - _last_redis_warn >= _WARN_INTERVAL_SEC:
+        _last_redis_warn = now
+        _logger.warning("rate limit 생략(Redis 사용 불가): %s", reason)
 
 
 async def _get_redis():
@@ -23,9 +36,36 @@ async def _get_redis():
             from app.core.config import settings
             _redis = aioredis.from_url(settings.REDIS_URL, encoding="utf-8", decode_responses=True)
             await _redis.ping()
-        except Exception:
+        except Exception as e:
             _redis = None
+            _warn_redis_unavailable(f"연결 실패 {type(e).__name__}")
     return _redis
+
+
+def _user_id_from_request(request: Request) -> Optional[int]:
+    """Authorization Bearer 액세스 토큰이 서명 검증을 통과하면 사용자 ID, 아니면 None.
+
+    refresh 토큰·만료/위조 토큰은 None — 이 경우 IP 기준으로 떨어진다."""
+    auth = request.headers.get("Authorization") or ""
+    scheme, _, token = auth.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    try:
+        from app.core.security import decode_token
+        payload = decode_token(token.strip())
+        if payload.get("type") == "refresh":
+            return None
+        return int(payload["sub"])
+    except Exception:
+        return None
+
+
+def rate_key(request: Request) -> str:
+    """제한 키: 유효한 로그인 토큰이면 `u:{id}`, 아니면 IP.
+
+    X-Forwarded-For 위조로 로그인 사용자의 제한을 우회하지 못하게 한다."""
+    uid = _user_id_from_request(request)
+    return f"u:{uid}" if uid is not None else _client_ip(request)
 
 
 def _client_ip(request: Request) -> str:
@@ -44,12 +84,16 @@ async def _check(key: str, limit: int, window_sec: int, request: Optional[Reques
     now = time.time()
     window_start = now - window_sec
 
-    pipe = r.pipeline()
-    pipe.zremrangebyscore(key, "-inf", window_start)
-    pipe.zadd(key, {str(now): now})
-    pipe.zcard(key)
-    pipe.expire(key, window_sec + 1)
-    results = await pipe.execute()
+    try:
+        pipe = r.pipeline()
+        pipe.zremrangebyscore(key, "-inf", window_start)
+        pipe.zadd(key, {str(now): now})
+        pipe.zcard(key)
+        pipe.expire(key, window_sec + 1)
+        results = await pipe.execute()
+    except Exception as e:  # Redis 장애로 서비스 전체가 500이 되지 않게 fail-open
+        _warn_redis_unavailable(f"명령 실패 {type(e).__name__}")
+        return
 
     count = results[2]
     if count > limit:
@@ -79,14 +123,14 @@ class RateLimit:
 
     @staticmethod
     async def post_create(request: Request) -> None:
-        """게시글 작성: IP당 1분에 5회"""
-        ip = _client_ip(request)
+        """게시글 작성: 사용자(비로그인은 IP)당 1분에 5회"""
+        ip = rate_key(request)
         await _check(f"rl:post:{ip}", limit=5, window_sec=60, request=request)
 
     @staticmethod
     async def comment_create(request: Request) -> None:
         """댓글 작성: IP당 1분에 10회"""
-        ip = _client_ip(request)
+        ip = rate_key(request)
         await _check(f"rl:comment:{ip}", limit=10, window_sec=60, request=request)
 
     @staticmethod
@@ -125,23 +169,23 @@ class RateLimit:
     @staticmethod
     async def report(request: Request) -> None:
         """신고: IP당 1분에 5회"""
-        ip = _client_ip(request)
+        ip = rate_key(request)
         await _check(f"rl:report:{ip}", limit=5, window_sec=60, request=request)
 
     @staticmethod
     async def academy_search(request: Request) -> None:
         """학원 검색: IP당 1분에 30회 (스크래핑 방어)"""
-        ip = _client_ip(request)
+        ip = rate_key(request)
         await _check(f"rl:acad_search:{ip}", limit=30, window_sec=60, request=request)
 
     @staticmethod
     async def academy_detail(request: Request) -> None:
         """학원 상세/후기: IP당 1분에 60회"""
-        ip = _client_ip(request)
+        ip = rate_key(request)
         await _check(f"rl:acad_detail:{ip}", limit=60, window_sec=60, request=request)
 
     @staticmethod
     async def school_search(request: Request) -> None:
         """학교 검색: IP당 1분에 20회"""
-        ip = _client_ip(request)
+        ip = rate_key(request)
         await _check(f"rl:school:{ip}", limit=20, window_sec=60, request=request)

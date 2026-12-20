@@ -125,7 +125,7 @@ def test_traits_and_hints_are_bounded():
 # ---------- 학원 추천 요청의 힌트 필드 ----------
 
 def _rec(**kw):
-    return RecommendationRequest(subjects=["수학"], child_id=1, **kw)
+    return RecommendationRequest(subjects=["수학"], child_id=1, regions=["서울 강남구"], **kw)
 
 
 def test_recommendation_request_saju_hint_fields_optional_and_validated():

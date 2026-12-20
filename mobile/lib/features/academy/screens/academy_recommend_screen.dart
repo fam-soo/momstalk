@@ -55,7 +55,9 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
   // 검색 지역 — 기본은 내 지역, 추가로 다른 구를 더 선택할 수 있다.
   // (예전엔 지역 제한이 아예 없어서 추천 결과에 다른 지역 학원이 섞여 나왔음)
   String _userRegion = '';
+  String _accountRegion = ''; // /auth/me 지역. 자녀에 지역이 없을 때 기본값
   final Set<String> _extraRegions = {};
+  final _regionCtrl = TextEditingController();
   static const _seoulDistricts = [
     '강남구', '강동구', '강북구', '강서구', '관악구', '광진구', '구로구', '금천구',
     '노원구', '도봉구', '동대문구', '동작구', '마포구', '서대문구', '서초구',
@@ -123,6 +125,7 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
       });
       if (_selectedChildId != null) _loadSajuHints(_selectedChildId!);
       final region = me['region'] as String? ?? '';
+      _accountRegion = region;
       if (mounted && region.isNotEmpty && _userRegion.isEmpty) setState(() => _userRegion = region);
     } catch (_) {
       if (mounted) setState(() => _childrenLoading = false);
@@ -189,13 +192,15 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
   }
 
   void _applyChildRegion(Map<String, dynamic> child) {
+    // 자녀를 바꾸면 이전 자녀의 지역이 남지 않도록 매번 다시 정한다
     final region = child['region'] as String?;
-    if (region != null && region.isNotEmpty) _userRegion = region;
+    _userRegion = (region != null && region.isNotEmpty) ? region : _accountRegion;
   }
 
   @override
   void dispose() {
     _noteCtrl.dispose();
+    _regionCtrl.dispose();
     super.dispose();
   }
 
@@ -204,11 +209,14 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
       case 0:
         return _selectedChildId != null;
       case 1:
-        return _subjects.isNotEmpty;
+        // 지역 없이 추천하면 전국 학원이 섞여 나와 지역 1개 이상을 필수로 한다(서버도 422로 검사)
+        return _subjects.isNotEmpty && _hasRegion;
       default:
         return true;
     }
   }
+
+  bool get _hasRegion => _userRegion.isNotEmpty || _extraRegions.isNotEmpty;
 
   List<String> _usedSajuHintFields() => [
         if (_sajuTappedFields.contains('management_need') &&
@@ -439,7 +447,10 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
           ),
       ]),
       const SizedBox(height: 4),
-      Text('다른 지역 학원도 함께 보고 싶다면 추가로 선택하세요', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+      Text(
+        _hasRegion ? '다른 지역 학원도 함께 보고 싶다면 추가로 선택하세요' : '학원을 찾을 지역을 1개 이상 선택해 주세요 (필수)',
+        style: TextStyle(fontSize: 12, color: _hasRegion ? Colors.grey.shade600 : Theme.of(context).colorScheme.error),
+      ),
       const SizedBox(height: 8),
       Wrap(
         spacing: 6, runSpacing: 6,
@@ -457,7 +468,45 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
           );
         }).toList(),
       ),
+      const SizedBox(height: 12),
+      // 학원 데이터는 전국이라, 서울 밖 지역은 직접 입력한다(학원 주소에 포함된 글자로 검색)
+      Row(children: [
+        Expanded(
+          child: TextField(
+            controller: _regionCtrl,
+            maxLength: 20,
+            decoration: const InputDecoration(
+              isDense: true,
+              counterText: '',
+              hintText: '다른 지역 직접 입력 (예: 해운대구, 수원시 영통구)',
+            ),
+            onSubmitted: (_) => _addTypedRegion(),
+          ),
+        ),
+        TextButton(onPressed: _addTypedRegion, child: const Text('추가')),
+      ]),
+      if (_extraRegions.any((r) => !_seoulDistricts.contains(r))) ...[
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6, runSpacing: 6,
+          children: _extraRegions.where((r) => !_seoulDistricts.contains(r)).map((r) => InputChip(
+            label: Text(r, style: const TextStyle(fontSize: 11)),
+            onDeleted: () => setState(() => _extraRegions.remove(r)),
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          )).toList(),
+        ),
+      ],
     ]);
+  }
+
+  void _addTypedRegion() {
+    final r = _regionCtrl.text.trim();
+    if (r.length < 2 || r == _userRegion) return;
+    setState(() {
+      _extraRegions.add(r);
+      _regionCtrl.clear();
+    });
   }
 
   Widget _stepLevels() {

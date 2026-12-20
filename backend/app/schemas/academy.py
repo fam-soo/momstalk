@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 
 class AcademyResponse(BaseModel):
@@ -168,6 +168,24 @@ class RecommendationRequest(BaseModel):
         if not set(v) <= allowed:
             raise ValueError("saju_hint_fields는 management_need, desired_style, goals만 허용돼요.")
         return sorted(set(v))
+
+    @field_validator("regions")
+    @classmethod
+    def strip_regions(cls, v: list[str]) -> list[str]:
+        return [r.strip() for r in v if r and r.strip()]
+
+    @field_validator("region")
+    @classmethod
+    def strip_region(cls, v: Optional[str]) -> Optional[str]:
+        v = (v or "").strip()
+        return v or None
+
+    @model_validator(mode="after")
+    def require_region(self):
+        # 지역 없이 추천하면 전국 학원이 섞이므로 1개 이상 필수(레거시 단일 region도 인정)
+        if not self.regions and not self.region:
+            raise ValueError("지역을 1개 이상 선택해 주세요.")
+        return self
 
     @field_validator("subjects")
     @classmethod

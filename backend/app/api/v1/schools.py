@@ -1,3 +1,4 @@
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -10,6 +11,8 @@ from app.models.service_models import School
 from app.schemas.school import SchoolSearchResult
 from app.services.neis_service import search_schools as neis_search_schools
 from app.services.school_unlock_service import get_unlock_status, get_unlock_leaderboard
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/schools", tags=["schools"])
 
@@ -90,4 +93,8 @@ async def search(
         ]
 
     # DB에 없으면 NEIS 실시간 fallback
-    return await neis_search_schools(keyword=keyword, region_code=region_code, school_type=school_type, q=q)
+    try:
+        return await neis_search_schools(keyword=keyword, region_code=region_code, school_type=school_type, q=q)
+    except Exception as exc:
+        logger.exception("학교 검색 NEIS 폴백 실패: %s (q=%r)", type(exc).__name__, search_term)
+        return []
