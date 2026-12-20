@@ -190,7 +190,7 @@ class _BoardScreenState extends ConsumerState<BoardScreen> with SingleTickerProv
                   onCertify: () => _showAuthBottomSheet(isPending: isPending),
                 );
               }
-              final identity = '${profile['school_code']}-${profile['region']}-${profile['grade']}';
+              final identity = '${profile['school_code'] ?? ''}-${profile['region'] ?? ''}-${profile['grade'] ?? ''}';
               return PostListWidget(
                 key: ValueKey('${t.$2}-$identity'),
                 boardType: t.$2,

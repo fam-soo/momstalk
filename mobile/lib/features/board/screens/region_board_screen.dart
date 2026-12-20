@@ -11,6 +11,7 @@ import '../../../core/constants.dart';
 import '../../../core/kst_time.dart';
 import '../../../core/notification_bell.dart';
 import '../../../core/refresh_bus.dart';
+import '../../saju/widgets/saju_login_dialog.dart';
 import 'post_list_widget.dart';
 
 class RegionBoardScreen extends ConsumerStatefulWidget {
@@ -226,6 +227,7 @@ class _RegionBoardScreenState extends ConsumerState<RegionBoardScreen> {
         body: PostListWidget(
           boardType: 'region',
           searchQuery: _searchQuery,
+          hotAsPopular: true,
         ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: () => context.push('/board/write?board_type=region'),
@@ -260,12 +262,73 @@ class _RegionBoardScreenState extends ConsumerState<RegionBoardScreen> {
           ),
         ],
       ),
-      body: _PreviewBoard(
-        posts: _previewPosts,
-        boardLabel: '지역',
-        onTap: _onPreviewTap,
-        onJoin: () => context.go('/auth/login'),
+      body: Column(
+        children: [
+          _SajuHero(onTap: _onSajuTap),
+          Expanded(
+            child: _PreviewBoard(
+              posts: _previewPosts,
+              boardLabel: '지역',
+              onTap: _onPreviewTap,
+              onJoin: () => context.go('/auth/login'),
+            ),
+          ),
+        ],
       ),
+    );
+  }
+
+  /// 로그인 전이면 안내 후 로그인 화면으로, 로그인 상태면 사주 탭으로.
+  Future<void> _onSajuTap() async {
+    final token = await ref.read(tokenStorageProvider).read(AppConstants.tokenKey);
+    if (!mounted) return;
+    if (token == null) {
+      await showSajuLoginRequiredDialog(context);
+    } else {
+      context.go('/saju');
+    }
+  }
+}
+
+/// 로그인 전 메인 상단 히어로 — '사주 기반 학원 추천' 홍보. 효능·정확성 표현 없음.
+class _SajuHero extends StatelessWidget {
+  final VoidCallback onTap;
+  const _SajuHero({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: LinearGradient(colors: [cs.primaryContainer, cs.primaryContainer.withOpacity(0.5)]),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.auto_awesome, size: 18, color: cs.primary),
+          const SizedBox(width: 6),
+          Text('사주 기반 학원 추천', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.primary)),
+        ]),
+        const SizedBox(height: 8),
+        const Text('사주로 보는\n우리 아이 학원 추천',
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, height: 1.3)),
+        const SizedBox(height: 6),
+        Text('생년월일로 학습 성향을 살펴보고, 학부모 후기에서 학원을 골라 드려요.',
+            style: TextStyle(fontSize: 12.5, height: 1.5, color: Colors.grey.shade800)),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: onTap,
+            icon: const Icon(Icons.auto_awesome, size: 18),
+            label: const Text('사주 조회하기', style: TextStyle(fontWeight: FontWeight.bold)),
+            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 13)),
+          ),
+        ),
+      ]),
     );
   }
 }

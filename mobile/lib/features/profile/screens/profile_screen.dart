@@ -7,10 +7,12 @@ import 'package:go_router/go_router.dart';
 import 'package:kakao_flutter_sdk_share/kakao_flutter_sdk_share.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/api_client.dart';
+import '../../../core/child_utils.dart';
 import '../../../core/kst_time.dart';
 import '../../../core/school_display.dart';
 import '../../../core/refresh_bus.dart';
 import '../../../core/router.dart';
+import '../../../core/user_profile_provider.dart';
 import '../../../core/web_open_helper.dart';
 import '../../board/screens/board_screen.dart';
 
@@ -102,7 +104,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _generateInvite() async {
-    final children = (_profile?['children'] as List? ?? []);
+    final children = verifiedChildren(_profile?['children'] as List? ?? []);
     int? selectedChildId;
 
     // 자녀가 2명 이상이면 어느 학교 링크를 공유할지 선택
@@ -648,6 +650,9 @@ class _ChildrenSectionState extends ConsumerState<_ChildrenSection> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // 서버가 /auth/me로 내려주는 기능 노출 여부(전체 공개 또는 베타 계정)
+    final sajuEnabled = widget.profile['saju_enabled'] == true ||
+        ref.watch(userProfileProvider).valueOrNull?['saju_enabled'] == true;
     // 카드 껍데기 없이 상위(프로필 통합 카드) 안에 바로 얹히는 컴팩트한
     // 섹션 — 자녀가 1명뿐이어도 "추가" 동선은 항상 보여준다.
     return Padding(
@@ -691,20 +696,44 @@ class _ChildrenSectionState extends ConsumerState<_ChildrenSection> {
                 final grade = child['grade'] as int?;
                 // shortSchoolName이 이미 "신서중"처럼 초/중/고 글자를 포함하므로
                 // 학교급을 괄호로 다시 붙이지 않는다(미취학만 별도 표기).
-                final label = isPreschool
-                    ? '$schoolName(${_schoolTypeLabel(child['school_type'] as String?)})'
-                    : '$schoolName ${grade != null ? "$grade학년" : ""}'.trim();
-                return GestureDetector(
+                final verified = isChildVerified(child);
+                final nick = childNickname(child);
+                var label = nick ??
+                    (!verified
+                        ? unverifiedChildLabel(child)
+                        : isPreschool
+                            ? '$schoolName(${_schoolTypeLabel(child['school_type'] as String?)})'
+                            : '$schoolName ${grade != null ? "$grade학년" : ""}'.trim());
+                if (!verified) label = '$label · 인증 전';
+                final chip = GestureDetector(
                   onLongPress: () => _deleteChild(id, label),
                   child: FilterChip(
                     label: Text(label, style: const TextStyle(fontSize: 12)),
-                    selected: isActive,
+                    selected: isActive && verified,
                     selectedColor: theme.colorScheme.primaryContainer,
                     checkmarkColor: theme.colorScheme.primary,
                     visualDensity: VisualDensity.compact,
-                    onSelected: (_) => _setActive(id),
+                    // 미인증 자녀는 active 전환 불가(서버도 거부) — 알림장 인증 후 게시판에서 쓸 수 있다.
+                    onSelected: (_) {
+                      if (!verified) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('인증 전 자녀는 사주·학원 추천에만 쓸 수 있어요. 게시판은 알림장 인증 후 이용할 수 있어요.')),
+                        );
+                        return;
+                      }
+                      _setActive(id);
+                    },
                   ),
                 );
+                if (!sajuEnabled) return chip;
+                return Column(mainAxisSize: MainAxisSize.min, children: [
+                  chip,
+                  TextButton(
+                    onPressed: () => context.push('/saju/$id/note'),
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 6), minimumSize: const Size(0, 28)),
+                    child: const Text('성향 노트', style: TextStyle(fontSize: 11)),
+                  ),
+                ]);
               }).toList(),
             ),
         ],

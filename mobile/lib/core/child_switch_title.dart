@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
+import 'child_utils.dart';
 import 'refresh_bus.dart';
 import 'school_display.dart';
 
@@ -35,9 +36,8 @@ class _ChildSwitchTitleState extends ConsumerState<ChildSwitchTitle> {
       final dio = ref.read(dioProvider);
       final resp = await dio.get('/auth/me');
       final profile = Map<String, dynamic>.from(resp.data as Map);
-      final children = (profile['children'] as List? ?? [])
-          .map((c) => Map<String, dynamic>.from(c as Map))
-          .toList();
+      // 미인증 자녀는 active-child 전환 대상이 아니다
+      final children = verifiedChildren(profile['children'] as List? ?? []);
       if (mounted) {
         setState(() {
           _children = children;
@@ -72,6 +72,8 @@ class _ChildSwitchTitleState extends ConsumerState<ChildSwitchTitle> {
   }
 
   String _childLabel(Map<String, dynamic> c) {
+    final nick = childNickname(c);
+    if (nick != null) return nick;
     if (c['school_type'] == 'preschool') {
       final region = c['region'] as String?;
       return (region != null && region.isNotEmpty) ? '$region · 미취학' : '미취학';

@@ -31,7 +31,7 @@ async def maybe_promote_grade(user: User, db: AsyncSession) -> None:
 
     try:
         children = (await db.execute(
-            select(UserChild).where(UserChild.user_id == user.id)
+            select(UserChild).where(UserChild.user_id == user.id, UserChild.is_verified.is_(True))
         )).scalars().all()
 
         for child in children:

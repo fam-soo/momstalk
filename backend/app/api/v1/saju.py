@@ -1,26 +1,43 @@
 """사주 성향 노트 API (설계: docs/SAJU_DESIGN_v0.2.md 3-2).
 
-SAJU_ENABLED가 꺼져 있으면 모든 엔드포인트가 404다. 요청 본문(생년월일)은 로그로 남기지 않는다.
+SAJU_ENABLED가 꺼져 있으면 베타 허용 계정(SAJU_BETA_USER_IDS) 외에는 모든 엔드포인트가 404다. 요청 본문(생년월일)은 로그로 남기지 않는다.
 다른 사람의 자녀 ID는 존재 여부를 드러내지 않도록 404로 처리한다.
 """
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, optional_bearer_scheme
 from app.core.config import settings
+from app.core.security import decode_token
 from app.db import get_service_db
 from app.models.service_models import User
 from app.schemas.saju import SajuCreateResult, SajuProfileCreate, SajuProfileResponse
 from app.services.saju import profile_service
+from app.services.saju.access import saju_enabled_for
 from app.services.saju.manseryeok import ManseryeokError
 from app.services.saju.ruleset import analyze
 
 
-def _require_enabled() -> None:
-    if not settings.SAJU_ENABLED:
+def _token_user_id(credentials: HTTPAuthorizationCredentials | None) -> int | None:
+    """서명만 확인해 사용자 ID를 꺼낸다. 계정 상태 검사는 각 엔드포인트의 get_current_user가 한다."""
+    if credentials is None:
+        return None
+    try:
+        payload = decode_token(credentials.credentials)
+        if payload.get("type") == "refresh":
+            return None
+        return int(payload["sub"])
+    except Exception:
+        return None
+
+
+def _require_enabled(credentials: HTTPAuthorizationCredentials | None = Depends(optional_bearer_scheme)) -> None:
+    # 비공개 상태에서는 토큰이 없거나 틀려도 401이 아닌 404 — 기능 존재를 드러내지 않는다
+    if not saju_enabled_for(_token_user_id(credentials)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
 
 
@@ -37,6 +54,11 @@ async def saju_validation_exception_handler(request: Request, exc: RequestValida
     """
     if not request.url.path.startswith(SAJU_PATH_PREFIX):
         return await request_validation_exception_handler(request, exc)
+    # 본문 JSON 파싱은 라우터 의존성보다 먼저 실패하므로, 비공개 상태라면 여기서도 404로 숨긴다
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    credentials = HTTPAuthorizationCredentials(scheme=scheme, credentials=token) if scheme.lower() == "bearer" and token else None
+    if not saju_enabled_for(_token_user_id(credentials)):
+        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": "Not Found"})
     errors = [{"loc": list(e.get("loc", ())), "msg": e.get("msg", ""), "type": e.get("type", "")} for e in exc.errors()]
     return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content={"detail": errors})
 
@@ -61,6 +83,9 @@ async def create_profile(
     except ManseryeokError as e:
         # 메시지에 입력값이 들어가지 않도록 만세력 모듈이 보장한다
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from None
+    if not profile_service.is_under_age_limit(req):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail=profile_service.AGE_LIMIT_MESSAGE)
     if pillars.needs_time_period and req.time_period is None:
         return SajuCreateResult(needs_time_period=True)  # 저장하지 않음. 화면에서 오전/오후를 묻는다
     profile = await profile_service.save_profile(db, child_id, pillars, analyze(pillars))

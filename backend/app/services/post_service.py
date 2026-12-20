@@ -96,7 +96,7 @@ async def _batch_children_for_gated_posts(posts: list[Post], author_ids: set[int
     아예 건너뛴다."""
     if not any((p.board_type in SCHOOL_GATED_BOARDS and p.school_code) or p.child_ids for p in posts):
         return {}
-    children_result = await db.execute(select(UserChild).where(UserChild.user_id.in_(author_ids)))
+    children_result = await db.execute(select(UserChild).where(UserChild.user_id.in_(author_ids), UserChild.is_verified.is_(True)))
     children_by_user: dict[int, list] = {}
     for child in children_result.scalars():
         children_by_user.setdefault(child.user_id, []).append(child)
@@ -179,7 +179,7 @@ async def create_post(user: User, req: PostCreate, db: AsyncSession) -> Post:
     child_ids = None
     if req.child_ids:
         owned_result = await db.execute(
-            select(UserChild.id).where(UserChild.user_id == user.id, UserChild.id.in_(req.child_ids))
+            select(UserChild.id).where(UserChild.user_id == user.id, UserChild.id.in_(req.child_ids), UserChild.is_verified.is_(True))
         )
         owned_ids = {row for row in owned_result.scalars()}
         if owned_ids != set(req.child_ids):
@@ -245,7 +245,7 @@ async def get_post_response(post: Post, user: User, db: AsyncSession) -> PostRes
     display_name = _author_display_name(post, author) if author else None
     children_by_user: dict = {}
     if author and ((post.board_type in SCHOOL_GATED_BOARDS and post.school_code) or post.child_ids):
-        children_result = await db.execute(select(UserChild).where(UserChild.user_id == author.id))
+        children_result = await db.execute(select(UserChild).where(UserChild.user_id == author.id, UserChild.is_verified.is_(True)))
         children_by_user[author.id] = children_result.scalars().all()
     return PostResponse(
         id=post.id,

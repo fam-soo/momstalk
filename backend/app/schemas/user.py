@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class ChildProfile(BaseModel):
@@ -14,6 +14,8 @@ class ChildProfile(BaseModel):
     expected_entry_year: Optional[int] = None
     # 학원 추천용 — 가입 시엔 선택 입력, 학원 검색 시 필수로 요구됨(프론트에서 게이팅)
     learning_goals: Optional[list[str]] = None
+    nickname: Optional[str] = None
+    is_verified: bool = True  # false = 사주 탭에서 만든 미인증 자녀
 
     model_config = {"from_attributes": True}
 
@@ -51,6 +53,7 @@ class UserProfile(BaseModel):
     active_child_id: Optional[int] = None
     academy_review_count: int = 0
     learning_goals: Optional[list[str]] = None
+    saju_enabled: bool = False  # 사주 성향 노트 노출 여부(전체 공개 또는 베타 계정)
 
     model_config = {"from_attributes": True}
 
@@ -87,6 +90,50 @@ class UpdateProfileRequest(BaseModel):
     def model_post_init(self, __context) -> None:
         if self.school_type != "preschool" and not (self.school_code and self.school_name and self.grade):
             raise ValueError("school_code/school_name/grade는 preschool이 아니면 필수입니다.")
+
+
+class UnverifiedChildCreate(BaseModel):
+    """사주 탭에서 만드는 미인증 자녀. 별칭만 필수이고 생년월일 등은 사주 API로 따로 받는다.
+    school_type·grade는 앱이 생년월일로 추정해 보내는 선택값."""
+    nickname: str
+    school_type: Optional[str] = None
+    grade: Optional[int] = None
+    region: Optional[str] = Field(default=None, max_length=20)
+
+    @field_validator("nickname")
+    @classmethod
+    def check_nickname(cls, v: str) -> str:
+        v = v.strip()
+        if not (1 <= len(v) <= 10):
+            raise ValueError("별칭은 1~10자여야 합니다.")
+        from app.core.profanity import contains_profanity
+        if contains_profanity(v):
+            raise ValueError("별칭에 사용할 수 없는 단어가 포함되어 있습니다.")
+        return v
+
+    @field_validator("school_type")
+    @classmethod
+    def check_school_type(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        if v not in ("preschool", "elementary", "middle", "high"):
+            raise ValueError("school_type은 preschool / elementary / middle / high 중 하나여야 합니다.")
+        return v
+
+    @model_validator(mode="after")
+    def check_grade(self):
+        if self.school_type is None:
+            if self.grade is not None:
+                raise ValueError("school_type 없이 학년만 보낼 수 없습니다.")
+            return self
+        limits = {"preschool": None, "elementary": 6, "middle": 3, "high": 3}
+        mx = limits[self.school_type]
+        if mx is None:
+            if self.grade is not None:
+                raise ValueError("미취학은 학년을 보내지 않습니다.")
+        elif self.grade is None or not (1 <= self.grade <= mx):
+            raise ValueError(f"학년은 1~{mx} 사이여야 합니다.")
+        return self
 
 
 class AddChildRequest(BaseModel):

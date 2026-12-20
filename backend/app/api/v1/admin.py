@@ -178,6 +178,7 @@ async def list_users(
                     "school_name": c.school_name,
                     "grade": c.grade,
                     "school_type": c.school_type,
+                    "is_verified": c.is_verified,
                     "is_active": c.id == u.active_child_id,
                 }
                 for c in u.children
@@ -221,12 +222,12 @@ async def school_name_check(
         member_count = (await db.execute(
             select(func.count(func.distinct(UserChild.user_id)))
             .join(User, User.id == UserChild.user_id)
-            .where(UserChild.school_code == s.school_code, User.member_grade == "member", User.is_admin.is_(False))
+            .where(UserChild.school_code == s.school_code, User.member_grade == "member", User.is_admin.is_(False), UserChild.is_verified.is_(True))
         )).scalar() or 0
         total_registered = (await db.execute(
             select(func.count(func.distinct(UserChild.user_id)))
             .join(User, User.id == UserChild.user_id)
-            .where(UserChild.school_code == s.school_code, User.is_admin.is_(False))
+            .where(UserChild.school_code == s.school_code, User.is_admin.is_(False), UserChild.is_verified.is_(True))
         )).scalar() or 0
         result.append({
             "school_code": s.school_code,
@@ -265,7 +266,7 @@ async def school_members(
     total_registered = (await db.execute(
         select(func.count(func.distinct(UserChild.user_id)))
         .join(User, User.id == UserChild.user_id)
-        .where(UserChild.school_code == school_code, User.is_admin.is_(False))
+        .where(UserChild.school_code == school_code, User.is_admin.is_(False), UserChild.is_verified.is_(True))
     )).scalar() or 0
 
     post_count_subq = (
@@ -307,6 +308,7 @@ async def school_members(
                         "school_name": c.school_name,
                         "grade": c.grade,
                         "school_type": c.school_type,
+                        "is_verified": c.is_verified,
                         "is_active": c.id == u.active_child_id,
                     }
                     for c in u.children
@@ -355,6 +357,7 @@ async def get_user_detail(
                 "school_name": c.school_name,
                 "grade": c.grade,
                 "school_type": c.school_type,
+                "is_verified": c.is_verified,
                 "is_active": c.id == user.active_child_id,
             }
             for c in user.children
@@ -824,7 +827,7 @@ async def get_stats(
     school_rows = (await db.execute(
         select(UserChild.school_code, func.count(func.distinct(UserChild.user_id)).label("cnt"))
         .join(User, User.id == UserChild.user_id)
-        .where(User.member_grade == "member", User.is_admin.is_(False), UserChild.school_code.isnot(None))
+        .where(User.member_grade == "member", User.is_admin.is_(False), UserChild.school_code.isnot(None), UserChild.is_verified.is_(True))
         .group_by(UserChild.school_code)
         .order_by(func.count(func.distinct(UserChild.user_id)).desc())
         .limit(10)
@@ -1267,7 +1270,7 @@ async def get_review_nudge_candidates(
         .limit(limit * 3)  # 지역에 후기 0건 학원이 없어 스킵될 수 있어 넉넉히 뽑는다
     )
     if region:
-        query = query.join(UserChild, UserChild.id == User.active_child_id).where(UserChild.region == region)
+        query = query.join(UserChild, UserChild.id == User.active_child_id).where(UserChild.region == region, UserChild.is_verified.is_(True))
 
     candidates = (await db.execute(query)).scalars().all()
 

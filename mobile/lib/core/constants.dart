@@ -36,6 +36,9 @@ class AppConstants {
   static const bool devMode = false;
   static const bool mockMode = false;
 
+  /// 메인 사주 배너 노출 플래그 — 정식 출시 전까지 false. (서버 saju_enabled도 true여야 보인다)
+  static const bool sajuBannerEnabled = false;
+
   /// 카카오 네이티브 앱 키 (AndroidManifest / Info.plist 에도 동일하게 등록)
   static const String kakaoNativeAppKey = 'c269f7e30450f788640a3421331e015b';
 
