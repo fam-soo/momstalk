@@ -1,76 +1,117 @@
 # HANDOFF — 사주 성향 노트 기능 (+ 보안·개인정보 정비)
 
-최종 갱신: 2026-12-20 저녁 · 사주: `feature/saju-manseryeok`(PR #1) → `feature/saju-backend`(PR #4, base는 PR #1 브랜치)
+최종 갱신: 2026-12-21 · 사주 백엔드는 main 머지·배포 완료(기능 플래그 꺼짐). **다음 세션: Flutter 개발(7장 계획대로)**
 
-## 0. 진행 중인 별도 작업 (2026-12-20 저녁 갱신)
+새 세션은 이 문서 → 7장 계획 → [SAJU_LEGAL_REVIEW_v1.md](SAJU_LEGAL_REVIEW_v1.md) → [SAJU_RULESET_REVIEW_v1.md](SAJU_RULESET_REVIEW_v1.md) → 필요 시 [SAJU_DESIGN_v0.2.md](SAJU_DESIGN_v0.2.md) 순서로 읽고 시작한다.
+
+## 0. 별도 작업 현황
 
 | 항목 | 상태 | 다음 |
 | --- | --- | --- |
-| 레거시 SMS 가입·개발용 캡처 API 운영 차단 | PR #2 머지·배포 완료 | — |
-| 회원 탈퇴 = 개인정보 즉시 삭제 | PR #3 **머지·배포 완료**(웹 포함) | 기존 탈퇴자 잔존 데이터 정리 SQL: PR #6 (`docs/ops/2026-12-20_withdrawn_account_cleanup.sql`, 사용자가 Supabase에서 직접 실행. 로컬 PG 검증 완료). `/auth/refresh` 정지 계정 검사 검토 |
-| Vercel 웹 배포 | **해결**: 새 토큰(1년)으로 Secret 갱신, 재배포 성공 | 기존 무기한 Access token 3개 삭제(사용자) |
-| 요청 제한(rate limit) | **운영에서 Redis 기반 제한이 동작하지 않음**(위조 헤더 없이 40건 동시 요청에도 429 없음). Redis 연결 실패 시 통과시키는 코드라 가입·로그인·신고·글쓰기 제한이 모두 꺼진 상태로 추정 | 사용자가 Render `REDIS_URL`·Upstash 상태 확인. 복구 후 X-Forwarded-For 위조 우회 재확인(첫 값 사용 문제) |
-| 테스트·로컬 Docker | PR #5 **머지**: conftest 복구(36 passed), `.dockerignore`, compose backend 로컬 DB 고정, dev lurker-login import 버그 수정 | `admin` compose 서비스 로컬 DB 고정 여부(사용자 결정) |
-| 학교 검색 `q=` 500 | `/schools/search?q=목동`처럼 '동'으로 끝나 DB 결과가 없으면 NEIS 폴백이 `q`로 호출될 때 500(`keyword=`는 정상). 관리자 화면만 `q` 사용 | 별도 수정 |
-| 개인정보처리방침 전면 수정 | 서비스 리전 확인 대기 | 리전 확인 후 초안 — 법률 검토 전 배포 금지 |
+| 레거시 SMS 가입·개발용 캡처 API 차단 | PR #2 머지·배포 | — |
+| 회원 탈퇴 = 개인정보 즉시 삭제 | PR #3 머지·배포(웹 포함) | 기존 탈퇴자 정리 SQL **PR #6 열림** — 사용자가 Supabase에서 미리보기→ROLLBACK→COMMIT 실행 후 머지. `/auth/refresh` 정지 계정 검사 검토 |
+| Vercel 웹 배포 | 해결(새 토큰 1년, 2027-12 만료 전 갱신) | 기존 무기한 Access token 3개 삭제(사용자) |
+| 요청 제한 Redis | **해결**: Render `REDIS_URL`이 `localhost`였음 → Upstash(싱가포르, TCP `rediss://`)로 교체. 1분 30회 제한에서 429 확인 | — |
+| 요청 제한 X-Forwarded-For 위조 우회 | **확인됨**(위조 헤더 40건 모두 통과). 사용자와 검토 후 **보류**(카카오 계정 제한이 별도로 있어 위험 중간 이하) | 나중에: 로그인 필요 API는 사용자 ID 기준 제한으로 전환(헤더 구조 몰라도 됨). Redis 연결 실패 시 경고 로그 추가 |
+| 테스트·로컬 Docker | PR #5 머지: conftest 복구, `.dockerignore`, compose backend 로컬 DB 고정 | `admin` compose 서비스 로컬 DB 고정 여부(사용자 결정) |
+| 학교 검색 `q=` 500 | '동'으로 끝나는 검색어가 DB에 없을 때 NEIS 폴백에 `q`만 넘기면 500. 관리자 화면만 사용 | 별도 수정 |
+| 개인정보처리방침 전면 수정 | 실제와 다름. 사주 베타의 선행 조건(법률 검토 A2) | Render 리전 확인(사용자) → 초안 |
 
-검증 환경: scratchpad의 `momstalk-py312-test` 이미지(Python 3.12 + requirements 고정 버전, 코드·.env 미포함)로 테스트, 임시 Postgres 컨테이너로 마이그레이션·탈퇴 검증.
-
-새 세션은 이 문서 → [SAJU_DESIGN_v0.2.md](SAJU_DESIGN_v0.2.md) → [SAJU_RULESET_v1.md](SAJU_RULESET_v1.md) 순서로 읽고 시작한다.
+검증 환경: `momstalk-py312-test` Docker 이미지(Python 3.12 + requirements, 코드·.env 미포함)에 `backend/`를 마운트해 `python -m pytest -q`. 2026-12-21 기준 main 전체 **103 passed**.
 
 ## 1. 목적
 
-맘스토크 자녀 프로필에 사주 기반 '성향 노트'를 붙이고, 학원 추천 설문에 '사주 참고' 힌트 칩을 보여주는 기능. 원래 설계서 v0.1(독립 사주 앱 성격)을 검토해 v0.2로 범위를 줄였다.
+맘스토크 자녀 프로필에 사주 기반 '성향 노트'를 붙이고, 학원 추천 설문에 '사주 참고' 힌트 칩을 보여준다. 정식 출시 때 메인 배너로 유입 경로를 만든다.
 
 ## 2. 현재 상태
 
-| 단계 (설계서 12장) | 상태 | 산출물 |
+| 단계 | 상태 | 산출물 |
 | --- | --- | --- |
-| 설계서 v0.2 | 완료, 커밋 | `docs/SAJU_DESIGN_v0.2.md` |
-| 1. 동의 문구·처리방침 추가 조항 | 초안 완료, 커밋, **법률 자문 대기** | `docs/SAJU_CONSENT_DRAFT.md` |
-| 2. 만세력 엔진 | 완료, 커밋 | `backend/app/services/saju/manseryeok.py`, `backend/tests/test_saju_manseryeok.py` (41개 통과) |
-| 2-1. 검증 자료 | 완료, 커밋 | `docs/saju-verification/` (sajupy 불합격 근거, 1962~2050 전수 대조 불일치 0건) |
-| 3. 규칙표 v1 | 초안 완료, 커밋, **명리 검수 대기** | `docs/SAJU_RULESET_v1.md`, 시뮬레이션 `docs/saju-verification/simulate_ruleset_v1.py` |
-| 4. 예시 화면 | **초안 완료, 승인 대기** | 디자인 캔버스(아래 링크): 소개 → 입력·동의 → 성향 노트 결과 → 설문 3단계 힌트 |
-| 5. 백엔드(모델·Alembic 0045·API) | **완료(기능 플래그 꺼짐)**, `feature/saju-backend` 커밋 `5d82763`·`ca6132f` | 규칙 엔진(`ruleset.py`+`rule_set_v1.json`), `/api/v1/saju`(SAJU_ENABLED=false면 404·문서 비노출), 0045. 테스트 67개(로컬·Py3.12), PostgreSQL 마이그레이션 검증. 독립 리뷰 지적 반영 |
-| 6~8. Flutter, AI 해설·후기 해금, 지표 | 미착수 | 결정: 메인 화면 홍보는 **기능 완성 후 정식 출시 때** 진입 배너로(사전 예고 배너 안 함) |
-
-커밋: `d4c026a` 모듈 → `3ce158e` 검증 자료 → `24082a2` 설계서 → `fcb6b62` 규칙표 → 동의 초안 → 핸드오프(이 문서). 사주 관련 미커밋 파일 없음.
+| 설계서 v0.2 | 완료 | `docs/SAJU_DESIGN_v0.2.md` |
+| 동의 문구·처리방침 추가 조항 | 초안 + **1차 법률 검토 완료(자문 아님)** | `SAJU_CONSENT_DRAFT.md`, `SAJU_LEGAL_REVIEW_v1.md` |
+| 만세력 엔진 | 완료 | `backend/app/services/saju/manseryeok.py` |
+| 규칙표 v1 | 초안 + **1차 명리 검수 완료(전문가 검수 아님)** — 필수 수정 반영 시 확정 가능 | `SAJU_RULESET_v1.md`, `SAJU_RULESET_REVIEW_v1.md` |
+| 명리 공개 자료 조사 | 완료 — 아동용 성향 라벨로 바로 쓸 공개 데이터 없음(대부분 성인 운세·라이선스 없음). 교차 검증용만 있음(openfate-ai/bazi-engine: 코드 MIT·데이터 CC BY 4.0). 권고: 규칙마다 근거 유형·고전 조문 ID 표기 + 명리 상담가 1명 유료 서면 검수, 피드백은 불쾌·거부 신호 수집용. 새 의존성 추가 시 사전 공지 | `SAJU_RULESET_SOURCES_REVIEW.md` |
+| 예시 화면 | **사용자 승인(2026-12-21)** | 캔버스 링크(8장) |
+| 백엔드(모델·0045·API) | **main 머지·배포**(PR #1·#4). 운영에서 `/api/v1/saju` 404·문서 비노출 확인. 0045 적용은 Render 배포 로그로 확인 필요 | `/api/v1/saju`, `child_saju_profile` |
+| Flutter | 미착수 — 7장 계획 승인됨 | |
 
 ## 3. 확정된 결정
 
 | 항목 | 결정 |
 | --- | --- |
-| 1차 범위 | 자녀 기능 4개(사주 등록, 명식 카드 간소, 성향 노트, 설문 힌트) |
-| 설문 연결 | 미리 선택하지 않고 힌트 칩. 보호자가 눌러야 반영 (미리 선택하면 성향 항목 25%가 점수에 들어가 순위·제외 학원이 바뀜) |
-| 만세력 엔진 | sajupy 불합격 → 자체 구현 + `lunar_python`(절기) + `korean-lunar-calendar`(KASI 음력). 둘 다 MIT |
-| 절기·보정 | 연·월주는 실제 KST 절기 시각, 일·시주는 지방시(시·도 경도, 모르면 서울 -32분). 절기 시각은 분 단위 내림 |
-| 자시 | 야자시 구분(23시대 당일 일주, 다음 날 일간 기준 시주) |
-| 출생시각 모름 | 절기가 든 날만 오전/오후를 묻고, 그래도 모르면 연·월주 후보 2개 |
-| 지원 범위 | 1962~2050년, 서머타임(1987·88) 거부 |
-| 개인정보 | 원본 생년월일시는 계산 후 폐기. 네 기둥은 역산 가능하므로 개인정보로 취급 |
-| AI | Gemini 유료 요금제(학습 미사용). 성향 라벨·규칙 ID·오행 요약·학교급만 전송 |
+| 1차 범위 | 사주 등록, 명식 카드 간소, 성향 노트, 설문 힌트. AI 상세 해설·후기 해금은 2차 |
+| 설문 연결 | 미리 선택하지 않고 힌트 칩. 보호자가 눌러야 반영 |
+| 홍보 | 사전 예고 배너 없이 **정식 출시 때** 메인 진입 배너. 효능·정확성 표현 금지(법률 검토 A4) |
+| 공개 전 테스트 | 기능 플래그는 끈 채 **베타 허용 계정 목록**에만 노출 |
+| 만세력·절기·자시·지원 범위 | 이전 결정 유지(설계서 참조) |
+| 개인정보 | 원본 생년월일시는 계산 후 폐기, 네 기둥은 개인정보로 취급 |
+| AI | Gemini 유료(학습 미사용). 2차에서 국외 이전 **별도 동의** 받기(법률 검토 Q3) |
 
-## 4. 다음 할 일 (우선순위)
+## 4. 1차 검토에서 나온 필수 조치
 
-1. **외부 대기 해소**: 규칙표 검수(Q1~Q8), 법률 자문(동의 초안 6장 Q1~Q8), 예시 화면 승인
-2. **기존 개인정보처리방침 수정 검토**: 사주와 별개로 실제 구현과 다름(SMS·이중 DB 서술, 자녀 정보·국외 이전·14세 미만 조항 없음). 근거는 `SAJU_CONSENT_DRAFT.md` 4장
-3. 검수 결과 반영 → 규칙표 `v1` 확정 → `backend/app/services/saju/rules/rule_set_v1.yaml` + 규칙 엔진(시뮬레이션 스크립트 로직 재사용)
-4. 백엔드: `child_saju_profile` 모델 + Alembic 0045(같은 커밋, 로컬 `alembic upgrade head` 확인) + `/api/v1/saju` 라우터 + `RecommendationRequest.saju_hint_fields`(선택 필드, 하위 호환)
-5. Flutter 화면(승인된 디자인 기준)
+**법률(베타 공개 조건, AI 해설 제외 시)**
+1. 처리방침을 실제와 맞게 수정(Render·Supabase·Vercel·Firebase 위탁, 국외 이전, 14세 미만 조항)
+2. 법정대리인 확인 방법 추가(문자·이메일 통지) 또는 118 상담에서 현 방식 충분 확인 — 사용자
+3. 사주 등록 대상 **14세 미만**으로 제한
+4. 동의 철회 시 동의 기록도 함께 삭제(구현·처리방침 일치), `consent_version` 확정
+5. Render 리전 확인 — 한국 외면 동의 문구의 "외부 전송 안 함"을 고침(A1)
 
-## 5. 주의사항
+**명리(규칙표 v1 확정 조건)** — 상세는 `SAJU_RULESET_REVIEW_v1.md`
+- GK-1: 격 판정 시 子·卯·酉 여기 제외 → 엔진과 `docs/saju-verification/simulate_ruleset_v1.py` **두 곳** 수정 후 시뮬레이션·테스트 재실행
+- S-1 근거 템플릿, 근거 문구는 십성명 대신 쉬운 말 우선
+- T-겁재·T-편인 문구 순화, H-1 표시 문구, E-3 안내 구간(23:30~00:32) 확대
+- 금지어 보강(P-1~3·5), P-7(성별·배우자 해석 금지) 신설
+- 문서·구현 불일치 7건(금지어 목록, yaml→json 표기, E-2 근거 ID, H-6 선택 순서)
 
-- 로컬 `.venv`에 백엔드 의존성 일부(`apscheduler` 등)가 없어 공통 conftest가 안 뜬다. 사주 테스트는 `cd backend && python -m pytest tests/test_saju_manseryeok.py --noconftest`
-- Docker(Python 3.12)에서는 아직 실행 확인 안 함. Docker가 꺼져 있었음
-- `backend/scripts/`는 .gitignore 대상이라 검증 스크립트는 `docs/saju-verification/`에 둠
-- 작업 트리의 `PRODUCT_SPEC.md` 수정, `ACADEMY_RECOMMEND_PROGRESS.md`는 사주 작업 이전부터 있던 변경. 사주 커밋에 섞지 않음
-- 법령 해석은 모두 개발자 검토 수준(확실하지 않음). 처리방침·동의 문구는 자문 전 배포 금지
-- 서브에이전트 독립 리뷰를 3회 진행했고 지적 사항은 반영함(모듈 F1~F10, 규칙표 정합성)
+## 5. 다음 할 일 (우선순위)
 
-## 6. 링크 (claude.ai, 비공개 — 공유하려면 각 페이지 Share 메뉴)
+1. **백엔드 선행**(7장 ①~③)
+2. **Flutter**(7장 ④~⑦)
+3. 베타 계정으로 운영에서 직접 테스트
+4. 법률 조건 충족 → 플래그 켜고 메인 배너 공개
+5. 2차: AI 해설·후기 해금(Q3·Q6·Q7 반영)
+
+## 6. 주의사항
+
+- 운영 DB에는 직접 접속하지 않는다(조직 규칙). 운영 데이터 작업은 SQL을 만들어 사용자가 Supabase에서 실행
+- 법률·명리 검토는 1차(비전문가) 수준. 전문가 확인 필요 항목은 각 검토 문서에 따로 있음
+- 작업 트리의 `PRODUCT_SPEC.md` 수정, `ACADEMY_RECOMMEND_PROGRESS.md`는 사주 이전부터 있던 변경. 섞지 않음
+- `backend/scripts/`는 .gitignore 대상 → 검증 스크립트는 `docs/saju-verification/`, 운영 SQL은 `docs/ops/`
+
+## 7. Flutter 개발 계획 (2026-12-21 승인)
+
+```
+[백엔드 선행]                                [Flutter]
+① /auth/me 에 saju_enabled 추가              ④ features/saju/ 화면 3개(소개·입력+동의·성향 노트)
+   + SAJU_BETA_USER_IDS(베타 허용 계정)       ⑤ 진입점: 내 정보 > 자녀 카드 '성향 노트' 버튼
+② 14세 미만 제한, 철회 시 동의 기록 삭제      ⑥ 학원 추천 설문 3단계 힌트 칩
+③ 명리 필수 수정(4장)                         ⑦ 메인 배너(만들어 두고 정식 출시 때 켬)
+```
+
+**① 기능 노출 판단**: 지금 클라이언트는 켜짐 여부를 알 방법이 없다. `SAJU_ENABLED or user.id in SAJU_BETA_USER_IDS`를 `/auth/me`의 `saju_enabled`(추가 필드, 하위 호환)로 내려주고, `/api/v1/saju` 라우터의 404 판단도 같은 기준으로 바꾼다. 비노출 상태의 OpenAPI 문서 처리 유지.
+
+**앱 구조(조사 결과)**
+- Riverpod 2.x + go_router. 라우트는 `mobile/lib/core/router.dart` 한 곳(탭 밖 화면은 `parentNavigatorKey: rootNavKey`, 예: 121행 `/academy/recommend`). 정적 경로를 파라미터 경로보다 앞에
+- feature 계층 없음: 화면 State에서 `dioProvider`(`core/api_client.dart` 56행, Bearer·401 refresh)로 직접 호출, 응답은 `Map<String,dynamic>`. provider 예시 `core/user_profile_provider.dart`
+- 자녀: `GET /auth/me`의 `children`·`active_child_id`. 목록 UI `features/profile/screens/profile_screen.dart` 574행 `_ChildrenSection`
+- 추천 설문: `features/academy/screens/academy_recommend_screen.dart` — `_step` 0~5, step 3은 407행 `_stepTraits()`(`management_need`, `desired_style`), 요청 본문 148~166행에 `saju_hint_fields` 추가. 허용 값 검사는 `backend/app/schemas/academy.py` 162~170행
+- 메인: 홈 화면 없음, 시작 경로 `/region`. 앱 공통 배너 자리 `router.dart` 415~424행 `_MainShell`, 학원 탭 배너 `academy_screen.dart` 616~625행
+- 테마 `core/theme.dart`(seed `#4A90D9`, Noto Sans KR), 공용 위젯 `core/info_banner.dart`
+- 테스트: `mobile/test`는 빈 테스트뿐, CI는 `flutter build web`만 실행(analyze·test 없음)
+- 목업 모드 `core/mock_interceptor.dart`에 사주 응답 없음 — 필요 시 추가
+
+**사주 API**(로그인 필요, 다른 사람 자녀는 404, 스키마 `backend/app/schemas/saju.py`)
+
+| 메서드·경로 | 요청 | 응답 |
+| --- | --- | --- |
+| POST `/saju/children/{id}/profile` | year·month·day, is_lunar, is_leap_month, hour?(없으면 시각 모름), minute, time_period?(am/pm/unknown), province?, agree_collection·is_legal_guardian(둘 다 true) | `needs_time_period`가 true면 저장 안 함 → 오전·오후 물어 재요청. 아니면 `profile` |
+| GET 같은 경로 | — | pillars, month_undetermined, year_month_candidates, five_elements, traits[], survey_hints[{field,value}], message, has_detail, disclaimer, engine_version, rule_set_version (없으면 404) |
+| DELETE 같은 경로 | — | 204(동의 철회) |
+
+## 8. 링크 (claude.ai, 비공개)
 
 | 이름 | 용도 | 링크 |
 | --- | --- | --- |
 | 설계 공유 페이지 | v0.2 요약, 엔진 검증, 결정 상태 | https://claude.ai/artifact/Sf2j7Di1NX2Jx7AzDsAcEW |
-| 예시 화면 캔버스 | 승인용 화면 4개(눌러 볼 수 있는 프로토타입) | https://claude.ai/artifact/XssYFFf8gkJdsLd1aKtVLk |
+| 예시 화면 캔버스(**승인됨**) | 화면 4개 프로토타입 — Flutter 구현 기준 | https://claude.ai/artifact/XssYFFf8gkJdsLd1aKtVLk |
