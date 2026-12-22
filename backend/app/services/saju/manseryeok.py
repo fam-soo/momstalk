@@ -13,11 +13,14 @@
 - 출생시각은 분 단위로 받으므로 절기 시각도 분 단위로 내림한다(KASI 공표 표기와 맞춤).
   절기와 같은 분에 태어나면 새 달로 본다. 지방시 보정값도 정수 분으로 반올림한다(서울 -32분).
 - 자시: 야자시 구분. 23시대는 당일 일주, 시주 천간은 다음 날 일간 기준(오자둔).
+- 출생시각을 모르면 일주는 시계 날짜로 정한다. 그래서 자정 직후(지방시 보정분만큼, 서울 약 32분·서머타임이면
+  약 1시간 32분)에 태어났는데 시각을 모른다고 입력하면 시각을 알 때와 일주가 하루 다를 수 있다(감수, 후보에 넣지 않음).
 - 출생시각을 모르면 절(節)이 든 날만 연·월주가 확정되지 않는다. 이때 오전/오후를 받아
   다시 계산하고, 그래도 확정되지 않으면 후보만 돌려준다.
 
-입력 시각은 한국 표준시(UTC+9)로 본다. 서머타임(1987·88년)과 UTC+8:30 시기(1954~61년)는
-아직 지원하지 않는다.
+입력 시각은 출생 당시 한국의 법정 시각(시계 시각)으로 본다. 서머타임(1950·51·1955~60·1987·88년)과
+UTC+8:30 시기(1954-03-21~1961-08-09)는 IANA 시간대 데이터(Asia/Seoul)의 전환 기록으로 KST(UTC+9) 순간으로
+바꾼 뒤 계산한다. 서머타임 시작으로 건너뛴 시각은 오류, 끝나며 두 번 지난 시각은 먼저 지난 쪽(서머타임)으로 본다.
 
 개인정보: 이 모듈은 생년월일시를 저장하거나 로그로 남기지 않으며, 오류 메시지에도
 입력값을 넣지 않는다. 결과(네 기둥)만으로도 생년월일을 역산할 수 있으므로 호출부도
@@ -38,7 +41,7 @@ __all__ = [
     "BirthInput", "Pillars", "ManseryeokError", "TimePeriod", "calculate_pillars",
 ]
 
-ENGINE_VERSION = "manseryeok-1.0"
+ENGINE_VERSION = "manseryeok-1.1"  # 1.1: 1950~61년·서머타임 지원(기존 범위 결과는 같음)
 
 STEMS = "甲乙丙丁戊己庚辛壬癸"
 BRANCHES = "子丑寅卯辰巳午未申酉戌亥"
@@ -56,11 +59,26 @@ _STANDARD_MERIDIAN = 135.0  # KST(UTC+9) 기준 경선
 _MINUTES_PER_DEGREE = 4
 _DAY_CYCLE_OFFSET = 14  # (date.toordinal() + 14) % 60 == 일진 인덱스(0=甲子). 2000-01-01=戊午로 확인
 
-MIN_DATE = date(1962, 1, 1)  # UTC+9 단일 표준시(1961-08-10~) 이후
+MIN_DATE = date(1950, 1, 1)  # 아래 전환표가 1950년부터라 그 이전은 받지 않는다
 MAX_DATE = date(2050, 11, 18)  # korean_lunar_calendar 지원 상한
-_DST_PERIODS = (
-    (date(1987, 5, 10), date(1987, 10, 11)),
-    (date(1988, 5, 8), date(1988, 10, 9)),
+
+# 한국 법정 시각의 UTC 오프셋(분) 전환 기록. IANA tzdata Asia/Seoul에서 뽑은 값(전환 순간은 UTC).
+# 1961-08-10 이후 서머타임(1987·88) 외에는 UTC+9로 고정. tzdata가 있으면 테스트가 이 표를 zoneinfo와 대조한다.
+_KST_MINUTES = 9 * 60
+_OFFSET_TRANSITIONS: tuple[tuple[datetime, int], ...] = (
+    (datetime(1949, 12, 31, 15, 0), 540),
+    (datetime(1950, 3, 31, 15, 0), 600), (datetime(1950, 9, 9, 14, 0), 540),
+    (datetime(1951, 5, 5, 15, 0), 600), (datetime(1951, 9, 8, 14, 0), 540),
+    (datetime(1954, 3, 20, 15, 0), 510),
+    (datetime(1955, 5, 4, 15, 30), 570), (datetime(1955, 9, 8, 14, 30), 510),
+    (datetime(1956, 5, 19, 15, 30), 570), (datetime(1956, 9, 29, 14, 30), 510),
+    (datetime(1957, 5, 4, 15, 30), 570), (datetime(1957, 9, 21, 14, 30), 510),
+    (datetime(1958, 5, 3, 15, 30), 570), (datetime(1958, 9, 20, 14, 30), 510),
+    (datetime(1959, 5, 2, 15, 30), 570), (datetime(1959, 9, 19, 14, 30), 510),
+    (datetime(1960, 4, 30, 15, 30), 570), (datetime(1960, 9, 17, 14, 30), 510),
+    (datetime(1961, 8, 9, 15, 30), 540),
+    (datetime(1987, 5, 9, 17, 0), 600), (datetime(1987, 10, 10, 17, 0), 540),
+    (datetime(1988, 5, 7, 17, 0), 600), (datetime(1988, 10, 8, 17, 0), 540),
 )
 
 # 출생 시·도 → 대표 경도(도청 소재지 근사값). 경도 1도가 4분이라 시·도 안의 차이는 1~2분 수준이다.
@@ -122,7 +140,7 @@ def calculate_pillars(birth: BirthInput, *, not_after: date | None = None) -> Pi
     if birth.hour is not None:
         if not (0 <= birth.hour <= 23 and 0 <= birth.minute <= 59):
             raise ManseryeokError("출생시각이 올바르지 않습니다.")
-        instant = datetime.combine(solar, time(birth.hour, birth.minute))
+        instant = _civil_to_kst(datetime.combine(solar, time(birth.hour, birth.minute)), strict=True)
         year_p, month_p = _year_month_at(instant)
         local = instant + timedelta(minutes=_local_time_offset_minutes(birth.province))
         day_p, hour_p = _day_and_hour(local)
@@ -186,8 +204,32 @@ def _validate_date(solar: date, not_after: date | None) -> None:
         raise ManseryeokError(f"{MIN_DATE.year}~{MAX_DATE.year}년 출생만 계산할 수 있습니다.")
     if not_after is not None and solar > not_after:
         raise ManseryeokError("미래 날짜는 입력할 수 없습니다.")
-    if any(start <= solar <= end for start, end in _DST_PERIODS):
-        raise ManseryeokError("서머타임 기간(1987·1988년) 출생은 아직 지원하지 않습니다.")
+
+
+def _offset_at_utc(utc: datetime) -> int:
+    offset = _OFFSET_TRANSITIONS[0][1]
+    for at, minutes in _OFFSET_TRANSITIONS:
+        if at > utc:
+            break
+        offset = minutes
+    return offset
+
+
+def _civil_to_kst(civil: datetime, *, strict: bool) -> datetime:
+    """출생 당시 시계 시각 → 같은 순간의 KST(UTC+9) 시각.
+
+    strict=True면 서머타임 시작으로 건너뛴 시각을 오류로 본다. 두 번 지난 시각은 먼저 지난 쪽(큰 오프셋).
+    strict=False(오전·오후 구간 경계용)면 건너뛴 시각은 직전 오프셋으로 바꾼다.
+    """
+    matches = [m for m in sorted({m for _, m in _OFFSET_TRANSITIONS}, reverse=True)
+               if _offset_at_utc(civil - timedelta(minutes=m)) == m]
+    if not matches:
+        if strict:
+            raise ManseryeokError("서머타임이 시작되며 건너뛴 시각이에요. 출생시각을 다시 확인해 주세요.")
+        utc = civil - timedelta(minutes=_offset_at_utc(civil - timedelta(hours=12)))
+    else:
+        utc = civil - timedelta(minutes=matches[0])
+    return utc + timedelta(minutes=_KST_MINUTES)
 
 
 def _local_time_offset_minutes(province: str | None) -> int:
@@ -199,13 +241,12 @@ def _local_time_offset_minutes(province: str | None) -> int:
 
 
 def _time_window(solar: date, period: TimePeriod | None) -> tuple[datetime, datetime]:
+    """시계 시각 기준 오전·오후·하루 구간을 KST 순간 구간으로 바꾼다(절기와 비교하기 위해)."""
     day_start = datetime.combine(solar, time(0, 0))
     noon = day_start + timedelta(hours=12)
-    if period == "am":
-        return day_start, noon
-    if period == "pm":
-        return noon, day_start + timedelta(days=1)
-    return day_start, day_start + timedelta(days=1)
+    next_day = day_start + timedelta(days=1)
+    start, end = {"am": (day_start, noon), "pm": (noon, next_day)}.get(period, (day_start, next_day))
+    return _civil_to_kst(start, strict=False), _civil_to_kst(end, strict=False)
 
 
 # ---------- 간지 계산 ----------

@@ -16,6 +16,7 @@ from app.services.saju.manseryeok import (
     PROVINCE_LONGITUDE,
     BirthInput,
     ManseryeokError,
+    _civil_to_kst,
     _jie_around,
     calculate_pillars,
 )
@@ -176,7 +177,7 @@ def test_unknown_time_matches_minute_level_results():
 @pytest.mark.parametrize("birth, kwargs", [
     (BirthInput(MIN_DATE.year - 1, 12, 31, hour=12), {}),
     (BirthInput(2050, 11, 19, hour=12), {}),
-    (BirthInput(1987, 7, 1, hour=12), {}),  # 서머타임
+    (BirthInput(1987, 5, 10, hour=2, minute=30), {}),  # 서머타임 시작으로 건너뛴 시각
     (BirthInput(2023, 2, 29), {}),
     (BirthInput(2016, 5, 1, is_lunar=True, is_leap_month=True), {}),  # 2016년엔 윤5월 없음
     (BirthInput(2020, 4, 15, is_leap_month=True), {}),  # 양력에 윤달 지정
@@ -223,8 +224,8 @@ def _instants_for_cross_check() -> list[datetime]:
     rng = random.Random(20261220)
     span = int((datetime.combine(MAX_DATE, datetime.min.time()) - datetime.combine(MIN_DATE, datetime.min.time())).total_seconds() // 60)
     out = [datetime.combine(MIN_DATE, datetime.min.time()) + timedelta(minutes=rng.randrange(span)) for _ in range(300)]
-    # 자녀 연령대(2005~2025) 모든 절(節) 시각 ±1분
-    for year in range(2005, 2026):
+    # 자녀 연령대(2005~2025)와 시각 보정이 있는 해(1950~61·1987·88) 모든 절(節) 시각 ±1분
+    for year in [*range(1950, 1962), 1987, 1988, *range(2005, 2026)]:
         for at, _ in _jie_around(year):
             if at.year == year:
                 base = at.replace(second=0)
@@ -235,10 +236,86 @@ def _instants_for_cross_check() -> list[datetime]:
 def test_cross_check_with_independent_implementation():
     mismatches = []
     for t in _instants_for_cross_check():
-        d = t.date()
-        if any(s <= d <= e for s, e in ((date(1987, 5, 10), date(1987, 10, 11)), (date(1988, 5, 8), date(1988, 10, 9)))):
-            continue
+        try:
+            kst = _civil_to_kst(t, strict=True)
+        except ManseryeokError:
+            continue  # 서머타임 시작으로 건너뛴 시각
         got = _four(calculate_pillars(BirthInput(t.year, t.month, t.day, hour=t.hour, minute=t.minute)))
-        if got != _reference(t):
-            mismatches.append((t.isoformat(), got, _reference(t)))
+        if got != _reference(kst):
+            mismatches.append((t.isoformat(), got, _reference(kst)))
     assert mismatches == []
+
+
+
+# ---------- 시계 시각 → KST (서머타임·UTC+8:30) ----------
+
+def _seoul_or_skip():
+    zoneinfo = pytest.importorskip("zoneinfo")
+    try:
+        return zoneinfo.ZoneInfo("Asia/Seoul")
+    except Exception:
+        pytest.skip("tzdata 없음")
+
+
+def test_offset_table_matches_tzdata():
+    """내장 전환표가 IANA tzdata(Asia/Seoul)의 1950~2051년 전환 목록과 분 단위까지 같은지."""
+    from datetime import timezone
+    from app.services.saju.manseryeok import _OFFSET_TRANSITIONS
+    seoul = _seoul_or_skip()
+
+    def off(t):
+        return int(t.replace(tzinfo=timezone.utc).astimezone(seoul).utcoffset().total_seconds() // 60)
+    found, t, prev = [], datetime(1949, 12, 31, 0, 0), None
+    while t < datetime(2051, 1, 1):
+        cur = off(t)
+        if cur != prev:
+            lo = t - timedelta(minutes=30) if prev is not None else t
+            while off(lo) != cur:
+                lo += timedelta(minutes=1)
+            found.append((lo, cur))
+            prev = cur
+        t += timedelta(minutes=30)
+    assert found[1:] == list(_OFFSET_TRANSITIONS[1:]) and found[0][1] == _OFFSET_TRANSITIONS[0][1]
+
+
+def test_civil_to_kst_matches_zoneinfo_around_every_transition():
+    """전환 시각 앞뒤 3시간을 1분 단위로 zoneinfo(fold=0) 역변환과 대조. 건너뛴 시각은 오류여야 한다."""
+    from datetime import timezone
+    from app.services.saju.manseryeok import _OFFSET_TRANSITIONS
+    seoul = _seoul_or_skip()
+    for at, _ in _OFFSET_TRANSITIONS[1:]:
+        civil_at = at.replace(tzinfo=timezone.utc).astimezone(seoul).replace(tzinfo=None)
+        t = civil_at - timedelta(hours=3)
+        while t < civil_at + timedelta(hours=3):
+            aware = t.replace(tzinfo=seoul, fold=0)
+            roundtrip = aware.astimezone(timezone.utc).astimezone(seoul).replace(tzinfo=None)
+            if roundtrip != t:  # 존재하지 않는 시각
+                with pytest.raises(ManseryeokError):
+                    _civil_to_kst(t, strict=True)
+            else:
+                expected = aware.astimezone(timezone.utc).replace(tzinfo=None) + timedelta(hours=9)
+                assert _civil_to_kst(t, strict=True) == expected, t
+            t += timedelta(minutes=1)
+
+
+def test_dst_birth_equals_one_hour_earlier_kst():
+    # 1987-07-01 12:00(서머타임, UTC+10) = KST 11:00
+    dst = calculate_pillars(BirthInput(1987, 7, 1, hour=12))
+    assert _civil_to_kst(datetime(1987, 7, 1, 12, 0), strict=True) == datetime(1987, 7, 1, 11, 0)
+    assert _four(dst) == _reference(datetime(1987, 7, 1, 11, 0))
+
+
+def test_utc_830_period_and_its_dst():
+    assert _civil_to_kst(datetime(1958, 1, 15, 12, 0), strict=True) == datetime(1958, 1, 15, 12, 30)  # UTC+8:30
+    assert _civil_to_kst(datetime(1958, 7, 15, 12, 0), strict=True) == datetime(1958, 7, 15, 11, 30)  # UTC+9:30
+    assert _four(calculate_pillars(BirthInput(1958, 7, 15, hour=12))) == _reference(datetime(1958, 7, 15, 11, 30))
+
+
+def test_dst_end_repeated_hour_uses_first_pass():
+    # 1987-10-11 02:30은 두 번 지난다 → 서머타임(UTC+10) 쪽 = KST 01:30
+    assert _civil_to_kst(datetime(1987, 10, 11, 2, 30), strict=True) == datetime(1987, 10, 11, 1, 30)
+
+
+def test_before_supported_range_rejected():
+    with pytest.raises(ManseryeokError):
+        calculate_pillars(BirthInput(1949, 12, 31, hour=12))
