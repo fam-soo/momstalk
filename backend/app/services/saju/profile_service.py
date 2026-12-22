@@ -13,11 +13,15 @@ from app.schemas.saju import SajuCareer, SajuHint, SajuPillars, SajuProfileCreat
 from app.services.saju.manseryeok import BirthInput, Pillars, calculate_pillars, to_solar_date
 from app.services.saju.ruleset import Analysis, Trait, analyze, career_view, load_rule_set, trait_view
 
-CONSENT_VERSION = "saju-consent-v1-draft"  # docs/SAJU_CONSENT_DRAFT.md. 문구가 바뀌면 올린다
+# docs/SAJU_CONSENT_DRAFT.md. 문구가 바뀌면 올린다. 저장값 끝에 동의 주체(-guardian / -subject)를 붙인다
+CONSENT_VERSION = "saju-consent-v2-draft"
 _KST = timezone(timedelta(hours=9))
-# 법률 검토 A3: 14세 이상은 법정대리인 동의 특례 대상이 아니므로, 확인 전까지 만 14세 미만만 등록받는다
-AGE_LIMIT_YEARS = 14
-AGE_LIMIT_MESSAGE = "성향 노트는 만 14세 미만 자녀만 만들 수 있어요."
+# 법률 검토 A3: 만 14세 이상은 법정대리인 동의 특례 대상이 아니므로 자녀 본인의 동의를 받는다
+GUARDIAN_CONSENT_AGE = 14
+CONSENT_MISMATCH_MESSAGE = {
+    "guardian": "만 14세 미만 자녀는 법정대리인 동의가 필요해요. 동의 항목을 다시 확인해 주세요.",
+    "subject": "만 14세 이상 자녀는 자녀 본인의 동의가 필요해요. 동의 항목을 다시 확인해 주세요.",
+}
 
 
 def kst_today() -> date:
@@ -45,26 +49,37 @@ def calculate(req: SajuProfileCreate) -> Pillars:
 
 
 def is_under_age_limit(req: SajuProfileCreate, today: date | None = None) -> bool:
-    """만 나이(양력 생일 기준)가 AGE_LIMIT_YEARS 미만이면 True. calculate()가 통과한 입력에만 호출한다."""
+    """만 나이(양력 생일 기준)가 GUARDIAN_CONSENT_AGE 미만이면 True. calculate()가 통과한 입력에만 호출한다."""
     birth = to_solar_date(_birth_input(req))
     today = today or kst_today()
     age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
-    return age < AGE_LIMIT_YEARS
+    return age < GUARDIAN_CONSENT_AGE
 
 
-async def save_profile(db: AsyncSession, child_id: int, pillars: Pillars, analysis: Analysis) -> ChildSajuProfile:
+def required_consent_basis(req: SajuProfileCreate, today: date | None = None) -> str:
+    """만 14세 미만이면 'guardian'(법정대리인), 이상이면 'subject'(자녀 본인)."""
+    return "guardian" if is_under_age_limit(req, today) else "subject"
+
+
+def consent_version_for(basis: str) -> str:
+    return f"{CONSENT_VERSION}-{basis}"
+
+
+async def save_profile(db: AsyncSession, child_id: int, pillars: Pillars, analysis: Analysis,
+                       consent_basis: str) -> ChildSajuProfile:
     """자녀당 1건. 다시 등록하면 이전 결과(AI 해설 포함)를 지우고 새로 만든다.
 
     같은 자녀로 동시에 요청이 오면 child_id 유니크 충돌이 날 수 있어 한 번 다시 시도한다.
     """
     try:
-        return await _replace_profile(db, child_id, pillars, analysis)
+        return await _replace_profile(db, child_id, pillars, analysis, consent_basis)
     except IntegrityError:
         await db.rollback()
-        return await _replace_profile(db, child_id, pillars, analysis)
+        return await _replace_profile(db, child_id, pillars, analysis, consent_basis)
 
 
-async def _replace_profile(db: AsyncSession, child_id: int, pillars: Pillars, analysis: Analysis) -> ChildSajuProfile:
+async def _replace_profile(db: AsyncSession, child_id: int, pillars: Pillars, analysis: Analysis,
+                           consent_basis: str) -> ChildSajuProfile:
     await db.execute(delete(ChildSajuProfile).where(ChildSajuProfile.child_id == child_id))
     now = datetime.utcnow()
     profile = ChildSajuProfile(
@@ -86,7 +101,7 @@ async def _replace_profile(db: AsyncSession, child_id: int, pillars: Pillars, an
         ],
         engine_version=pillars.engine_version,
         rule_set_version=analysis.rule_set_version,
-        consent_version=CONSENT_VERSION,
+        consent_version=consent_version_for(consent_basis),
         consent_at=now,
         created_at=now,
         updated_at=now,

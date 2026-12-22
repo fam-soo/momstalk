@@ -6,7 +6,7 @@ import '../../../core/api_client.dart';
 import '../../../core/user_profile_provider.dart';
 import '../saju_common.dart';
 
-/// 성향 노트 입력 + 보호자 동의. 생년월일·시각은 화면 State에만 두고 서버 계산 후 버린다(로그·저장 금지).
+/// 기질 노트 입력 + 동의(만 14세 미만 법정대리인 / 이상 자녀 본인). 생년월일·시각은 화면 State에만 두고 서버 계산 후 버린다(로그·저장 금지).
 class SajuRegisterScreen extends ConsumerStatefulWidget {
   /// null이면 '새 자녀' 모드 — 만들기를 누를 때 미인증 자녀를 먼저 등록한 뒤 노트를 저장한다.
   final int? childId;
@@ -32,6 +32,8 @@ class _SajuRegisterScreenState extends ConsumerState<SajuRegisterScreen> {
   bool _askPeriod = false;
   String? _period; // am / pm / unknown
   int? _createdChildId; // 새 자녀 모드에서 1단계(등록) 성공 후 재시도 때 중복 등록 방지
+  // 서버가 다른 동의 유형을 요구했을 때(음력 경계 등 앱 추정이 틀린 경우) 그 유형으로 고정
+  String? _basisOverride;
 
   @override
   void dispose() {
@@ -81,10 +83,20 @@ class _SajuRegisterScreenState extends ConsumerState<SajuRegisterScreen> {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     if (DateTime(y, m, day.clamp(1, 31)).isAfter(today)) return '미래 날짜는 입력할 수 없어요.';
+    return null;
+  }
+
+  /// 동의 유형 추정: 만 14세 미만 'guardian'(법정대리인), 이상 'subject'(자녀 본인). 최종 판단은 서버.
+  /// 음력은 입력 숫자 그대로 비교한다(경계에서 틀리면 서버 응답으로 _basisOverride가 바로잡는다).
+  String get _consentBasis {
+    if (_basisOverride != null) return _basisOverride!;
+    final d = _parseDate();
+    if (d == null) return 'guardian';
+    final (y, m, day) = d;
+    final now = DateTime.now();
     var age = now.year - y;
     if (now.month < m || (now.month == m && now.day < day)) age -= 1;
-    if (age >= 14) return '성향 노트는 만 14세 미만 자녀만 만들 수 있어요.';
-    return null;
+    return age >= 14 ? 'subject' : 'guardian';
   }
 
   bool get _ready => _agree1 && _agree2 && !_loading;
@@ -123,7 +135,8 @@ class _SajuRegisterScreenState extends ConsumerState<SajuRegisterScreen> {
         if (!hasTime && _period != null) 'time_period': _period,
         if (_province != null) 'province': _province,
         'agree_collection': _agree1,
-        'is_legal_guardian': _agree2,
+        'consent_basis': _consentBasis,
+        'consent_confirmed': _agree2,
       };
       var childId = widget.childId ?? _createdChildId;
       if (childId == null) {
@@ -146,7 +159,18 @@ class _SajuRegisterScreenState extends ConsumerState<SajuRegisterScreen> {
       if (!mounted) return;
       context.pushReplacement('/saju/$childId/note', extra: Map<String, dynamic>.from(data['profile'] as Map));
     } catch (e) {
-      if (mounted) setState(() { _error = sajuErrorMessage(e); _loading = false; });
+      if (!mounted) return;
+      final msg = sajuErrorMessage(e);
+      // 서버가 다른 동의 유형을 요구하면 체크박스를 그 유형으로 바꾸고 다시 체크하게 한다
+      final required = msg.contains('자녀 본인의 동의') ? 'subject' : msg.contains('법정대리인 동의가 필요') ? 'guardian' : null;
+      setState(() {
+        if (required != null && required != _consentBasis) {
+          _basisOverride = required;
+          _agree2 = false;
+        }
+        _error = msg;
+        _loading = false;
+      });
     }
   }
 
@@ -154,14 +178,14 @@ class _SajuRegisterScreenState extends ConsumerState<SajuRegisterScreen> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('성향 노트 만들기')),
+      appBar: AppBar(title: const Text('우리 아이 기질 알아보기')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
           children: [
             const Text('아이의 생년월일을 알려 주세요', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 6),
-            Text('생년월일로 사주를 계산해 학습 성향을 살펴봐요. 생년월일과 태어난 시각은 계산 후 바로 지워요.',
+            Text('$temperamentMyeongriNotice. 생년월일과 태어난 시각은 계산 후 바로 지워요.',
                 style: TextStyle(fontSize: 13, height: 1.55, color: Colors.grey.shade700)),
             const SizedBox(height: 20),
             const Text('생년월일', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
@@ -178,6 +202,15 @@ class _SajuRegisterScreenState extends ConsumerState<SajuRegisterScreen> {
             TextField(
               controller: _dateCtrl,
               keyboardType: TextInputType.number,
+              // 생년월일이 바뀌면 동의 유형(법정대리인/자녀 본인)이 바뀔 수 있어 다시 그린다.
+              // 유형이 바뀌면 이전 체크는 다른 문구에 대한 것이라 해제한다
+              onChanged: (_) {
+                final before = _consentBasis;
+                setState(() {
+                  _basisOverride = null;
+                  if (_consentBasis != before) _agree2 = false;
+                });
+              },
               decoration: const InputDecoration(
                 hintText: '예: 2018. 05. 15',
                 border: OutlineInputBorder(),
@@ -259,6 +292,7 @@ class _SajuRegisterScreenState extends ConsumerState<SajuRegisterScreen> {
                 style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
             const SizedBox(height: 22),
             _ConsentCard(
+              basis: _consentBasis,
               agree1: _agree1,
               agree2: _agree2,
               onAgree1: (v) => setState(() => _agree1 = v),
@@ -283,7 +317,7 @@ class _SajuRegisterScreenState extends ConsumerState<SajuRegisterScreen> {
                 onPressed: _ready ? _submit : null,
                 child: _loading
                     ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : Text(_agree1 && _agree2 ? (_askPeriod ? '다시 계산하기' : '성향 노트 만들기') : '필수 동의 후 만들 수 있어요',
+                    : Text(_agree1 && _agree2 ? (_askPeriod ? '다시 계산하기' : '우리 아이 기질 보기') : '필수 동의 후 만들 수 있어요',
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
               ),
             ),
@@ -299,21 +333,23 @@ class _SajuRegisterScreenState extends ConsumerState<SajuRegisterScreen> {
   }
 }
 
-/// 동의 문구는 docs/SAJU_CONSENT_DRAFT.md 2장 그대로(법률 자문 전 초안, consent_version saju-consent-v1-draft).
+/// 동의 문구는 docs/SAJU_CONSENT_DRAFT.md 2장 그대로(법률 자문 전 초안, consent_version saju-consent-v2-draft).
+/// basis: 'guardian'(만 14세 미만, 법정대리인 동의) / 'subject'(만 14세 이상, 자녀 본인 동의).
 class _ConsentCard extends StatelessWidget {
+  final String basis;
   final bool agree1;
   final bool agree2;
   final ValueChanged<bool> onAgree1;
   final ValueChanged<bool> onAgree2;
-  const _ConsentCard({required this.agree1, required this.agree2, required this.onAgree1, required this.onAgree2});
+  const _ConsentCard({required this.basis, required this.agree1, required this.agree2, required this.onAgree1, required this.onAgree2});
 
   static const _rows = [
     ('수집 항목', '자녀 생년월일(양력·음력), 태어난 시각 또는 오전·오후(선택), 태어난 시·도(선택)'),
-    ('이용 목적', '사주 명식 계산, 자녀 성향 노트 제공, 학원 추천 설문의 참고 힌트 제공'),
-    ('처리 장소', '계산은 싱가포르에 있는 맘스토크 서버(Render)에서 합니다. 자세한 내용은 개인정보처리방침의 \'처리 위탁 및 국외 이전\'에서 볼 수 있습니다.'),
-    ('보유 기간', '생년월일·시각·시·도는 계산 직후 바로 파기합니다. 계산 결과(네 기둥 등)와 동의 기록은 성향 노트를 삭제하거나, 자녀 정보를 삭제하거나, 회원 탈퇴할 때까지 보관합니다.'),
-    ('꼭 알아 두세요', '계산 결과(네 기둥)만으로도 생년월일을 알 수 있어서, 생년월일과 같은 수준으로 보호합니다. 다른 회원에게 공개되지 않습니다. 만 14세 미만 자녀만 등록할 수 있습니다.'),
-    ('거부할 권리', '동의하지 않을 수 있습니다. 동의하지 않으면 성향 노트만 이용할 수 없고, 다른 맘스토크 서비스는 그대로 이용할 수 있습니다.'),
+    ('이용 목적', '사주 명식 계산, 자녀 기질 노트 제공, 학원 추천 설문의 참고 힌트와 학원 비교 설명 제공'),
+    ('처리 장소', '계산은 싱가포르에 있는 맘스토크 서버(Render)에서 합니다. 학원 비교 설명을 만들 때는 기질 이름(예: 깊이 파는 심화형)만 Google Gemini(싱가포르 등)로 보내고, 생년월일·계산 결과·별칭은 보내지 않습니다. 자세한 내용은 개인정보처리방침의 \'처리 위탁 및 국외 이전\'에서 볼 수 있습니다.'),
+    ('보유 기간', '생년월일·시각·시·도는 계산 직후 바로 파기합니다. 계산 결과(네 기둥 등)와 동의 기록은 기질 노트를 삭제하거나, 자녀 정보를 삭제하거나, 회원 탈퇴할 때까지 보관합니다.'),
+    ('꼭 알아 두세요', '계산 결과(네 기둥)만으로도 생년월일을 알 수 있어서, 생년월일과 같은 수준으로 보호합니다. 다른 회원에게 공개되지 않습니다.'),
+    ('거부할 권리', '동의하지 않을 수 있습니다. 동의하지 않으면 기질 노트만 이용할 수 없고, 다른 맘스토크 서비스는 그대로 이용할 수 있습니다.'),
   ];
 
   @override
@@ -326,7 +362,7 @@ class _ConsentCard extends StatelessWidget {
         border: Border.all(color: Colors.grey.shade300),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('자녀 성향 노트를 만들기 전에 확인해 주세요', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const Text('우리 아이 기질을 알아보기 전에 확인해 주세요', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
         const Text('[필수] 자녀 정보 수집·이용 동의', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         const SizedBox(height: 10),
@@ -349,8 +385,11 @@ class _ConsentCard extends StatelessWidget {
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
-          title: const Text('(필수) 저는 이 자녀의 법정대리인(부모 등)입니다. 14세 미만 자녀의 정보는 법정대리인의 동의로 처리합니다.',
-              style: TextStyle(fontSize: 14, height: 1.45)),
+          title: Text(
+              basis == 'subject'
+                  ? '(필수) 정보 주체(자녀 본인)의 동의를 받았어요. 만 14세 이상 자녀의 정보는 자녀 본인의 동의로 처리합니다.'
+                  : '(필수) 저는 이 자녀의 법정대리인(부모 등)입니다. 만 14세 미만 자녀의 정보는 법정대리인의 동의로 처리합니다.',
+              style: const TextStyle(fontSize: 14, height: 1.45)),
           value: agree2,
           onChanged: (v) => onAgree2(v ?? false),
         ),

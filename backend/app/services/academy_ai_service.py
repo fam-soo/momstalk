@@ -24,8 +24,33 @@ _SYSTEM_NOTE = (
     "- 데이터에 없는 내용(강사 실력, 실제 성적 향상 여부, 학원 평판 등)은 절대 언급하거나 추측하지 마세요.\n"
     "- 후기 수(review_count)가 0이거나 적은 학원은 '아직 후기가 적어 참고용'이라고 명시하세요.\n"
     "- 광고 문구, 과장된 표현 없이 담담하고 객관적으로 작성하세요.\n"
-    "- 300자 이내, 존댓말, 본문만 출력하세요(제목/설명 없이)."
+    "- 300자 이내, 존댓말, 본문만 출력하세요(제목/설명 없이).\n"
+    "- [학생 정보]에 temperament(아이 기질 라벨)가 있으면 아래 순서로 비교하세요: "
+    "①기질과 맞는 점 ②거리·지역 ③수업 방식 ④선생님 스타일 ⑤후기 ⑥가격. "
+    "데이터가 없는 항목은 건너뛰고, 가격은 맨 마지막에 짧게만 언급하세요. "
+    "기질은 '~일 수 있어요'처럼 가능성으로만 말하고, 기질만으로 학원을 고르라고 하지 마세요. "
+    "'사주', '명리', '오행', '십성' 같은 용어는 쓰지 마세요."
 )
+# 기질 라벨을 넣은 생성문에서만 검사한다. 성향 노트용 금지어 목록(rule_set banned_expressions)을 그대로 쓰면
+# '영재'·'의대'·'명문'·'합격'·'문제'처럼 학원 이름·설문 옵션에 흔한 말 때문에 거의 매번 버려져서,
+# 학원 비교에는 기질과 엮일 때 위험한 표현만 따로 둔다.
+_OUTER_LAYER_TERMS = ("사주", "명리", "오행", "십성", "팔자", "명식", "운세")  # 바깥 겹에 명리 용어 노출 금지
+_TEMPERAMENT_BANNED = (
+    # 단정·숙명 표현(P-2)
+    "반드시", "무조건", "운명", "숙명", "타고난", "평생", "할 것이다", "될 것이다",
+    # 아이를 낮추거나 진단처럼 보이는 표현(P-1)
+    "산만", "고집", "게으르", "게으른", "문제아", "지능", "ADHD", "장애", "주의력",
+    # 성별 고정관념(P-3)
+    "남자답", "여자답", "여성스러", "남성스러",
+)
+
+
+def _is_safe_text(text: str, use_temperament: bool) -> bool:
+    """기질 라벨을 넣은 생성문은 명리 용어·기질 관련 금지 표현 검사를 통과해야 쓴다."""
+    if not use_temperament:
+        return True
+    lowered = text.lower()
+    return not any(t in text for t in _OUTER_LAYER_TERMS) and not any(w.lower() in lowered for w in _TEMPERAMENT_BANNED)
 
 
 def _build_prompt(child_summary: dict, candidates: list[dict]) -> str:
@@ -81,7 +106,12 @@ async def generate_comparison(child_summary: dict, results: list) -> str | None:
         text = await asyncio.wait_for(asyncio.to_thread(_call_gemini_sync, prompt), timeout=10)
         if not text:
             logger.warning("academy AI comparison returned empty text")
-        return text or None
+            return None
+        if not _is_safe_text(text, bool(child_summary.get("temperament"))):
+            # 실패 시 화면은 규칙 기반 근거(temperament_reasons·match_reasons)만 보여 준다. 생성문은 로그에 남기지 않는다
+            logger.warning("academy AI comparison dropped: banned or outer-layer term")
+            return None
+        return text
     except Exception as e:
         logger.warning("academy AI comparison failed: %s", e)
         return None

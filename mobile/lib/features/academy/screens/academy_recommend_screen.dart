@@ -180,7 +180,7 @@ class _AcademyRecommendScreenState extends ConsumerState<AcademyRecommendScreen>
         for (final v in values)
           ActionChip(
             avatar: const Icon(Icons.auto_awesome, size: 14),
-            label: Text('사주 참고 · ${_sajuDisplay['$field|$v'] ?? labelOf(v)}', style: const TextStyle(fontSize: 12)),
+            label: Text('기질 참고 · ${_sajuDisplay['$field|$v'] ?? labelOf(v)}', style: const TextStyle(fontSize: 12)),
             visualDensity: VisualDensity.compact,
             onPressed: () => setState(() {
               onTap(v);
@@ -698,6 +698,9 @@ class _MatchCard extends StatelessWidget {
     final academy = Map<String, dynamic>.from(match['academy'] as Map);
     final score = match['match_score'] as int? ?? 0;
     final reasons = (match['match_reasons'] as List?)?.cast<String>() ?? [];
+    // 두 겹 설계(HANDOFF 0-0) 비교 순서: ①기질과 맞는 점 ②거리(주소) ③수업 방식·선생님 스타일·후기 ④가격(맨 아래)
+    final temperamentReasons = (match['temperament_reasons'] as List?)?.cast<String>() ?? [];
+    final tuition = (academy['avg_tuition_10k_won'] as num?)?.toDouble();
     final name = academy['name'] as String? ?? '';
     final address = academy['address'] as String? ?? '';
 
@@ -734,6 +737,22 @@ class _MatchCard extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (!isFallback && temperamentReasons.isNotEmpty) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    margin: const EdgeInsets.only(bottom: 8),
+                    decoration: BoxDecoration(color: const Color(0xFFEEF3FF), borderRadius: BorderRadius.circular(6)),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('기질과 맞는 점', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: theme.colorScheme.primary)),
+                      for (final r in temperamentReasons)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(r, style: const TextStyle(fontSize: 11.5, height: 1.4)),
+                        ),
+                    ]),
+                  ),
+                ],
                 Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                 if (address.isNotEmpty)
                   Padding(
@@ -752,6 +771,12 @@ class _MatchCard extends StatelessWidget {
                     ]),
                   )),
                 ],
+                if (tuition != null && tuition > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('평균 학원비 약 ${tuition.toStringAsFixed(tuition % 1 == 0 ? 0 : 1)}만 원',
+                        style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600)),
+                  ),
               ]),
             ),
           ]),

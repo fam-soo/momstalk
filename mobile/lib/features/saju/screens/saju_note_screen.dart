@@ -2,12 +2,16 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/api_client.dart';
 import '../../../core/refresh_bus.dart';
 import '../saju_common.dart';
 
-/// 성향 노트 결과. 등록 직후에는 [initialProfile]로 바로 그리고, 아니면 GET으로 조회한다(없으면 소개 화면으로).
+/// 기질 노트 결과(두 겹 설계, HANDOFF 0-0).
+/// 바깥 겹: 기질·학습 방식·진로 참고(가능성 표현). 안쪽 겹: '사주 명리 관점으로 자세히 보기'를 눌렀을 때만
+/// 명식 4기둥·오행·십성 이름·근거를 보여 주고, 펼친 상태는 기기에 기억한다.
+/// 등록 직후에는 [initialProfile]로 바로 그리고, 아니면 GET으로 조회한다(없으면 소개 화면으로).
 class SajuNoteScreen extends ConsumerStatefulWidget {
   final int childId;
   final Map<String, dynamic>? initialProfile;
@@ -22,7 +26,7 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
   bool _loading = true;
   String? _error;
   bool _deleting = false;
-  final Set<int> _openEvidence = {0};
+  bool _myeongriOpen = false;
 
   static const _elementColors = {
     '목': Color(0xFF3F8F5B), '화': Color(0xFFCC4B5C), '토': Color(0xFFB8862E),
@@ -41,6 +45,7 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
   @override
   void initState() {
     super.initState();
+    _loadMyeongriPref();
     if (widget.initialProfile != null) {
       _profile = widget.initialProfile;
       _loading = false;
@@ -48,6 +53,22 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
       _load();
     }
   }
+
+  Future<void> _loadMyeongriPref() async {
+    final prefs = await SharedPreferences.getInstance();
+    final open = prefs.getBool(myeongriExpandedPrefKey) ?? false;
+    if (mounted && open != _myeongriOpen) setState(() => _myeongriOpen = open);
+  }
+
+  Future<void> _toggleMyeongri() async {
+    final open = !_myeongriOpen;
+    setState(() => _myeongriOpen = open);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(myeongriExpandedPrefKey, open);
+  }
+
+  /// 규칙표 문장은 '~하는 편'으로 끝난다. 바깥 겹에서는 단정하지 않도록 '~편일 수 있어요'로 보여 준다.
+  static String _possibly(String text) => text.endsWith('편') ? '$text일 수 있어요' : text;
 
   Future<void> _load() async {
     setState(() { _loading = true; _error = null; });
@@ -62,9 +83,9 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
         context.pushReplacement('/saju/${widget.childId}/intro');
         return;
       }
-      setState(() { _error = sajuErrorMessage(e, fallback: '성향 노트를 불러오지 못했어요.'); _loading = false; });
+      setState(() { _error = sajuErrorMessage(e, fallback: '기질 노트를 불러오지 못했어요.'); _loading = false; });
     } catch (e) {
-      if (mounted) setState(() { _error = '성향 노트를 불러오지 못했어요.'; _loading = false; });
+      if (mounted) setState(() { _error = '기질 노트를 불러오지 못했어요.'; _loading = false; });
     }
   }
 
@@ -72,8 +93,8 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('사주 정보 삭제'),
-        content: const Text('삭제하면 이 자녀의 성향 노트와 동의 기록이 함께 지워지고, 동의가 철회돼요. 다시 보려면 처음부터 다시 만들어야 해요.'),
+        title: const Text('기질 노트 삭제'),
+        content: const Text('삭제하면 이 자녀의 기질 노트(사주 명식 계산 결과 포함)와 동의 기록이 함께 지워지고, 동의가 철회돼요. 다시 보려면 처음부터 다시 만들어야 해요.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
           TextButton(
@@ -90,7 +111,7 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
       await ref.read(dioProvider).delete('/saju/children/${widget.childId}/profile');
       bumpBoardRefresh(ref); // 학원 추천 설문 힌트 등 다른 화면도 다시 불러오게
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('사주 정보를 삭제했어요.')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('기질 노트를 삭제했어요.')));
       context.pop();
     } catch (e) {
       if (mounted) {
@@ -103,7 +124,7 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('성향 노트')),
+      appBar: AppBar(title: const Text('우리 아이 기질')),
       body: SafeArea(
         child: _loading
             ? const Center(child: CircularProgressIndicator())
@@ -129,17 +150,13 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text('우리 아이 성향 노트', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+        const Text('우리 아이 기질', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
-        Text('생년월일로 계산한 사주를 바탕으로 학습 성향을 정리했어요.',
-            style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
+        // 명리 고지 한 줄(숨기지 않음)
+        Text('$temperamentMyeongriNotice.', style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
         const SizedBox(height: 16),
-        _pillarsCard(p),
-        const SizedBox(height: 16),
-        const Text('아이의 성향', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 10),
         if (traits.isEmpty)
-          _plainCard(Text(message ?? '이번에는 뚜렷한 성향을 정하지 못했어요.', style: const TextStyle(fontSize: 14, height: 1.55)))
+          _plainCard(Text(message ?? '이번에는 뚜렷한 기질을 정하지 못했어요.', style: const TextStyle(fontSize: 14, height: 1.55)))
         else ...[
           for (var i = 0; i < traits.length; i++) _traitCard(i, traits[i]),
           if (message != null && message.isNotEmpty)
@@ -163,6 +180,8 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
           _hintCard(hints),
         ],
         const SizedBox(height: 20),
+        _myeongriSection(p, traits),
+        const SizedBox(height: 20),
         // 고지는 항상 표시(접지 않음)
         Text(disclaimer, style: TextStyle(fontSize: 12, height: 1.6, color: Colors.grey.shade700)),
         const SizedBox(height: 6),
@@ -171,12 +190,60 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
           child: TextButton(
             onPressed: _deleting ? null : _delete,
             style: TextButton.styleFrom(foregroundColor: Colors.grey.shade700, padding: EdgeInsets.zero, minimumSize: const Size(0, 44)),
-            child: Text(_deleting ? '삭제 중…' : '사주 정보 삭제 (동의 철회)',
+            child: Text(_deleting ? '삭제 중…' : '기질 노트 삭제 (동의 철회)',
                 style: const TextStyle(fontSize: 13, decoration: TextDecoration.underline)),
           ),
         ),
       ],
     );
+  }
+
+  /// 안쪽 겹: 원하는 부모만 펼쳐 보는 명리 상세(명식·오행·십성·근거).
+  Widget _myeongriSection(Map<String, dynamic> p, List<Map<String, dynamic>> traits) {
+    final cs = Theme.of(context).colorScheme;
+    final career = (p['career'] as List? ?? []).map((t) => Map<String, dynamic>.from(t as Map)).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      OutlinedButton.icon(
+        onPressed: _toggleMyeongri,
+        icon: Icon(_myeongriOpen ? Icons.expand_less : Icons.expand_more),
+        label: Text(_myeongriOpen ? '사주 명리 관점 접기' : '사주 명리 관점으로 자세히 보기'),
+        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+      ),
+      if (_myeongriOpen) ...[
+        const SizedBox(height: 12),
+        _pillarsCard(p),
+        if (traits.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _plainCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('기질을 이렇게 풀었어요', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 10),
+            for (final t in traits)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${t['role'] == 'primary' ? '주된 기질' : '보조 기질'} · ${t['plain_name'] ?? ''}(${t['ten_god'] ?? ''})',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.primary)),
+                  const SizedBox(height: 4),
+                  Text('${t['evidence'] ?? ''}', style: const TextStyle(fontSize: 13, height: 1.55)),
+                ]),
+              ),
+          ])),
+        ],
+        if (career.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _plainCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('진로 참고의 근거', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            for (final c in career)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text('${c['role'] == 'primary' ? '주된 기질' : '보조 기질'} · ${c['evidence_type'] ?? ''}',
+                    style: TextStyle(fontSize: 12, height: 1.5, color: Colors.grey.shade700)),
+              ),
+          ])),
+        ],
+      ],
+    ]);
   }
 
   Widget _plainCard(Widget child) => Container(
@@ -281,7 +348,6 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
     final cs = Theme.of(context).colorScheme;
     final primary = t['role'] == 'primary';
     final fields = (t['fields'] as List? ?? []).map((e) => e.toString()).toList();
-    final open = _openEvidence.contains(i);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: _plainCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -289,14 +355,12 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(color: primary ? cs.primary : cs.primaryContainer, borderRadius: BorderRadius.circular(6)),
-            child: Text(primary ? '주된 성향' : '보조 성향',
+            child: Text(primary ? '주된 기질' : '보조 기질',
                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: primary ? cs.onPrimary : cs.primary)),
           ),
-          const SizedBox(width: 6),
-          Flexible(child: Text('${t['plain_name'] ?? ''}', style: TextStyle(fontSize: 12, color: Colors.grey.shade700))),
         ]),
         const SizedBox(height: 12),
-        Text('${t['text'] ?? ''}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, height: 1.45)),
+        Text(_possibly('${t['text'] ?? ''}'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, height: 1.45)),
         const SizedBox(height: 12),
         Text('잘 맞는 학습 방식', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
         const SizedBox(height: 4),
@@ -314,18 +378,6 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
               ),
           ]),
         ],
-        TextButton(
-          onPressed: () => setState(() { open ? _openEvidence.remove(i) : _openEvidence.add(i); }),
-          style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 44), alignment: Alignment.centerLeft),
-          child: Text(open ? '근거 접기' : '근거 보기', style: const TextStyle(fontSize: 13)),
-        ),
-        if (open)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(color: const Color(0xFFF3F5FA), borderRadius: BorderRadius.circular(8)),
-            child: Text('${t['evidence'] ?? ''}', style: const TextStyle(fontSize: 13, height: 1.55)),
-          ),
       ])),
     );
   }
@@ -347,7 +399,7 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: _plainCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('${c['plain_name'] ?? ''} (${c['role'] == 'primary' ? '주된 성향' : '보조 성향'})',
+        Text(c['role'] == 'primary' ? '주된 기질' : '보조 기질',
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
         const SizedBox(height: 12),
         Text('관심을 가져볼 만한 직업군', style: label),
@@ -363,12 +415,6 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
         Text('${ls['label'] ?? ''}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
         const SizedBox(height: 2),
         Text('${ls['text'] ?? ''}', style: const TextStyle(fontSize: 13, height: 1.5)),
-        const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(color: const Color(0xFFF3F5FA), borderRadius: BorderRadius.circular(6)),
-          child: Text('${c['evidence_type'] ?? ''}', style: TextStyle(fontSize: 11, height: 1.4, color: Colors.grey.shade700)),
-        ),
       ])),
     );
   }
@@ -386,7 +432,7 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('학원 추천받기에서 참고할 수 있어요', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
-        const Text('설문에 \'사주 참고\' 힌트로 보여드려요. 눌러서 고른 값만 추천에 반영돼요.', style: TextStyle(fontSize: 13, height: 1.55)),
+        const Text('설문에 \'기질 참고\' 힌트로 보여드려요. 눌러서 고른 값만 추천에 반영돼요.', style: TextStyle(fontSize: 13, height: 1.55)),
         const SizedBox(height: 10),
         for (final h in hints)
           Padding(
@@ -395,7 +441,7 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(color: const Color(0xFFFFF1DC), borderRadius: BorderRadius.circular(6)),
-                child: const Text('사주 참고', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF8A4B00))),
+                child: const Text('기질 참고', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF8A4B00))),
               ),
               const SizedBox(width: 8),
               Expanded(child: Text('${_hintLabels[h['field']] ?? h['field']} · ${(h['display_text'] is String && (h['display_text'] as String).isNotEmpty) ? h['display_text'] : h['value']}', style: const TextStyle(fontSize: 13))),

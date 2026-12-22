@@ -10,8 +10,9 @@ from sqlalchemy import select, func
 from sqlalchemy.dialects.postgresql import JSONB as PGJSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.profanity import check_profanity
-from app.models.service_models import Academy, AcademyReview, AcademyReviewUnlock, User, UserChild
+from app.models.service_models import Academy, AcademyReview, AcademyReviewUnlock, ChildSajuProfile, User, UserChild
 from app.schemas.academy import (
     AcademyReviewCreate,
     AcademyReviewResponse,
@@ -24,6 +25,7 @@ from app.schemas.academy import (
     RecommendationResponse,
 )
 from app.services import academy_ai_service, neis_service
+from app.services.saju.ruleset import load_rule_set
 
 _REVIEW_PREVIEW_LEN = 40
 
@@ -810,6 +812,31 @@ def _constraint_excludes(constraint: str, academy: Academy, stats: dict) -> bool
     return False
 
 
+def _hint_goal_values() -> set[str]:
+    """규칙표 힌트가 제안할 수 있는 '목표' 값들(예: '즐겁게 다니는 분위기')."""
+    return {value for h in load_rule_set()["hints"].values() for field, value in h["values"] if field == "goals"}
+
+
+async def _temperament_labels(db: AsyncSession, child_id: int) -> list[str]:
+    """AI 비교 설명용 기질 라벨(학습 방식 이름)만. 생년월일·명식·별칭은 넘기지 않는다.
+
+    v1 동의(saju-consent-v1-*)에는 'AI 비교 설명' 목적이 없어서 v2 이상으로 동의한 노트만 쓴다.
+    """
+    profile = (await db.execute(
+        select(ChildSajuProfile).where(ChildSajuProfile.child_id == child_id)
+    )).scalar_one_or_none()
+    if profile is None or not (profile.consent_version or "").startswith("saju-consent-v2"):
+        return []
+    rules = load_rule_set()
+    by_ten_god = rules["career"]["by_ten_god"]
+    labels: list[str] = []
+    for t in profile.trait_candidates or []:
+        label = by_ten_god.get(t.get("ten_god"), {}).get("learning_style", {}).get("label")
+        if label and label not in labels:
+            labels.append(label)
+    return labels
+
+
 async def recommend_academies(user: User, req: RecommendationRequest, db: AsyncSession) -> RecommendationResponse:
     # 학교급(초/중/고) 정보 없이 추천하면 초등학생 자녀에게 고등부 학원이
     # 섞여 나오는 등 엉뚱한 결과가 나갈 수 있어, 어떤 자녀를 위한 추천인지
@@ -826,6 +853,8 @@ async def recommend_academies(user: User, req: RecommendationRequest, db: AsyncS
     # 나오는 문제가 있었다(빈 문자열이면 필터 자체가 적용 안 됨).
     # 스키마가 regions 또는 region 중 하나는 보장한다(자녀/사용자 지역 대체는 제거).
     regions = [r for r in (req.regions or []) if r] or ([req.region] if req.region else [])
+    hint_fields = set(req.saju_hint_fields)
+    hint_goal_values = _hint_goal_values() if "goals" in hint_fields else set()
 
     filters = []
     # Academy.school_type은 NEIS 원본 REALM_SC_NM(학원 "계열명" — 보습/예능/국제화
@@ -909,6 +938,7 @@ async def recommend_academies(user: User, req: RecommendationRequest, db: AsyncS
         score = 0.0
         weight_used = 0.0
         reasons: list[str] = []
+        temperament_reasons: list[str] = []
 
         # 0) 과목 일치 정도 — 10% (항상 반영). curriculum_focus/teacher_styles가
         # 채워진 학원이 각각 0.5%/12% 뿐이라(스크래핑 데이터 커버리지 한계),
@@ -960,37 +990,53 @@ async def recommend_academies(user: User, req: RecommendationRequest, db: AsyncS
 
         # 3) 성향(관리 필요도/원하는 학원 스타일) - teacher_styles 매칭 — 25%
         trait_hits = trait_total = 0
+        # 맞은 칸을 '기질 힌트로 채운 칸'과 '직접 고른 칸'으로 나눠 각각 근거를 단다
+        temperament_style_hit = general_style_hit = False
         if req.management_need:
             trait_total += 1
             if teacher_style_set & set(_MANAGEMENT_STYLE_HINTS.get(req.management_need, [])):
                 trait_hits += 1
+                if "management_need" in hint_fields:
+                    temperament_style_hit = True
+                else:
+                    general_style_hit = True
         if req.desired_style:
             trait_total += 1
             if teacher_style_set & set(_DESIRED_STYLE_HINTS.get(req.desired_style, [])):
                 trait_hits += 1
+                if "desired_style" in hint_fields:
+                    temperament_style_hit = True
+                else:
+                    general_style_hit = True
         if trait_total:
             comp = trait_hits / trait_total
             score += comp * 25
             weight_used += 25
-            if comp > 0:
+            if temperament_style_hit:
+                temperament_reasons.append("아이 기질에 맞춰 고른 관리 방식과 선생님 스타일이 맞아요")
+            if general_style_hit:
                 reasons.append("선생님 스타일이 원하시는 성향과 맞아요")
 
         # 4) 이번에 기대하는 목표(최대 3개) 반영 — 20%
         if req.goals:
-            goal_hits = 0
+            hit_goals: list[str] = []
             avg_rating = sum(stats["ratings"]) / len(stats["ratings"]) if stats["ratings"] else 0
             for g in req.goals:
                 if g == "성적 향상" and avg_rating >= 4.0:
-                    goal_hits += 1
+                    hit_goals.append(g)
                 elif g == "선행 진도" and "선행" in curriculum:
-                    goal_hits += 1
+                    hit_goals.append(g)
                 elif teacher_style_set & set(_GOAL_TEACHER_STYLE_HINTS.get(g, [])):
-                    goal_hits += 1
-            comp = goal_hits / len(req.goals)
+                    hit_goals.append(g)
+            comp = len(hit_goals) / len(req.goals)
             score += comp * 20
             weight_used += 20
             if comp >= 0.5:
-                reasons.append("설정하신 목표와 관련된 후기가 있어요")
+                # 맞은 목표 중 기질 힌트가 제안하는 값이 있을 때만 기질 근거로 단다(다른 목표가 맞은 것을 기질 덕분으로 보이지 않게)
+                if "goals" in hint_fields and set(hit_goals) & hint_goal_values:
+                    temperament_reasons.append("아이 기질에 맞춰 고른 목표와 관련된 후기가 있어요")
+                else:
+                    reasons.append("설정하신 목표와 관련된 후기가 있어요")
 
         # 4-1) 학습 목표(선행/심화/내신/수능/경시/영재) — 15%
         if req.learning_goals and curriculum:
@@ -1031,6 +1077,7 @@ async def recommend_academies(user: User, req: RecommendationRequest, db: AsyncS
             }),
             match_score=final,
             match_reasons=reasons,
+            temperament_reasons=temperament_reasons,
         ))
 
     results.sort(key=lambda r: r.match_score, reverse=True)
@@ -1046,6 +1093,9 @@ async def recommend_academies(user: User, req: RecommendationRequest, db: AsyncS
             "goals": req.goals,
             "learning_goals": req.learning_goals,
         }
+        temperament = await _temperament_labels(db, child.id) if settings.GOOGLE_API_KEY else []
+        if temperament:
+            child_summary["temperament"] = temperament
         ai_comparison = await academy_ai_service.generate_comparison(child_summary, top)
         return RecommendationResponse(results=top, ai_comparison=ai_comparison)
 

@@ -717,7 +717,7 @@ class _ChildrenSectionState extends ConsumerState<_ChildrenSection> {
                     onSelected: (_) {
                       if (!verified) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('인증 전 자녀는 사주·학원 추천에만 쓸 수 있어요. 게시판은 알림장 인증 후 이용할 수 있어요.')),
+                          const SnackBar(content: Text('인증 전 자녀는 기질 알아보기·학원 추천에만 쓸 수 있어요. 게시판은 알림장 인증 후 이용할 수 있어요.')),
                         );
                         return;
                       }
@@ -731,7 +731,7 @@ class _ChildrenSectionState extends ConsumerState<_ChildrenSection> {
                   TextButton(
                     onPressed: () => context.push('/saju/$id/note'),
                     style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 6), minimumSize: const Size(0, 28)),
-                    child: const Text('성향 노트', style: TextStyle(fontSize: 11)),
+                    child: const Text('기질 노트', style: TextStyle(fontSize: 11)),
                   ),
                 ]);
               }).toList(),

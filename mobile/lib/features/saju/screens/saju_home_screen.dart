@@ -12,7 +12,7 @@ import '../../../core/user_profile_provider.dart';
 import '../saju_common.dart';
 import '../widgets/saju_login_dialog.dart';
 
-/// 사주 탭 홈. 자녀(인증·미인증)별 성향 노트 상태를 보여주고, 자녀 추가(별칭) → 입력+동의로 이어 준다.
+/// 성향 탭 홈(바깥 겹, HANDOFF 0-0). 자녀(인증·미인증)별 기질 노트 상태를 보여주고, 자녀 추가(별칭) → 입력+동의로 이어 준다.
 /// 비로그인으로 열리면 로그인 안내만 보여준다. 효능·정확성 표현을 쓰지 않는다.
 class SajuHomeScreen extends ConsumerStatefulWidget {
   const SajuHomeScreen({super.key});
@@ -128,7 +128,7 @@ class _SajuHomeScreenState extends ConsumerState<SajuHomeScreen> with AutomaticK
     return Scaffold(
       appBar: AppBar(
         centerTitle: true,
-        title: const Text('사주 기반 학원 추천'),
+        title: const Text('기질 맞춤 학원 찾기'),
         actions: [
           if (!_guest) IconButton(icon: const Icon(Icons.refresh), onPressed: _loading ? null : _load),
         ],
@@ -164,7 +164,7 @@ class _SajuHomeScreenState extends ConsumerState<SajuHomeScreen> with AutomaticK
           FilledButton.icon(
             onPressed: () => showSajuLoginRequiredDialog(context),
             icon: const Icon(Icons.auto_awesome),
-            label: const Text('사주 조회하기', style: TextStyle(fontWeight: FontWeight.bold)),
+            label: const Text('우리 아이 기질 알아보기', style: TextStyle(fontWeight: FontWeight.bold)),
             style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
           ),
           const SizedBox(height: 10),
@@ -266,7 +266,7 @@ class _SajuHomeScreenState extends ConsumerState<SajuHomeScreen> with AutomaticK
             _Badge(text: '인증 전', color: Colors.orange.shade700),
           ],
         ]),
-        subtitle: Text(has ? '성향 노트 있음' : '성향 노트 없음', style: const TextStyle(fontSize: 12)),
+        subtitle: Text(has ? '기질 노트 있음' : '기질 노트 없음', style: const TextStyle(fontSize: 12)),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
           Text(has ? '노트 보기' : '만들기', style: TextStyle(fontSize: 12, color: cs.primary, fontWeight: FontWeight.w600)),
           Icon(Icons.chevron_right, color: cs.primary),
@@ -289,7 +289,7 @@ class _Badge extends StatelessWidget {
       );
 }
 
-/// 상단 흐름 안내: 성향 노트 → 학원 추천 설문.
+/// 상단 흐름 안내: 기질 알아보기 → 학원 추천 설문.
 class _FlowCard extends StatelessWidget {
   const _FlowCard();
 
@@ -313,14 +313,14 @@ class _FlowCard extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(color: cs.primaryContainer.withOpacity(0.5), borderRadius: BorderRadius.circular(14)),
       child: Column(children: [
-        const Text('사주로 보는 우리 아이 학원 추천', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const Text('우리 아이 기질에 맞는 학원 찾기', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
-        Text('아이의 학습 성향을 참고해 학원 후기에서 골라 드려요', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+        Text('아이 기질을 참고해 학원 후기에서 골라 드려요', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
         const SizedBox(height: 14),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          step('1', '성향 노트', '생년월일로\n학습 성향 살펴보기'),
+          step('1', '우리 아이 기질', '태어난 날·시간으로\n기질 살펴보기'),
           Padding(padding: const EdgeInsets.only(top: 4), child: Icon(Icons.arrow_forward, size: 16, color: cs.primary)),
-          step('2', '학원 추천 설문', '성향 힌트를 참고해\n학원 추천받기'),
+          step('2', '학원 추천 설문', '기질 힌트를 참고해\n학원 추천받기'),
         ]),
       ]),
     );
