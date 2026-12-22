@@ -128,6 +128,8 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
         Text('AI가 작성한 참고용 해설이에요', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
         const SizedBox(height: 10),
         Text(text, style: const TextStyle(fontSize: 14, height: 1.65)),
+        const SizedBox(height: 8),
+        _FeedbackBar(key: ValueKey('detail-${widget.childId}'), childId: widget.childId, target: 'detail', question: 'AI 해설이 도움이 됐나요?'),
       ]));
     }
     return _plainCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -250,6 +252,10 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
         if (hints.isNotEmpty) ...[
           const SizedBox(height: 16),
           _hintCard(hints),
+        ],
+        if (traits.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _plainCard(_FeedbackBar(key: ValueKey('note-${widget.childId}'), childId: widget.childId, target: 'note', question: '이 기질 노트가 도움이 됐나요?')),
         ],
         const SizedBox(height: 20),
         _myeongriSection(p, traits),
@@ -586,5 +592,87 @@ class _DetailConsentDialogState extends State<_DetailConsentDialog> {
         FilledButton(onPressed: _agree ? () => Navigator.pop(context, true) : null, child: const Text('동의하고 열기')),
       ],
     );
+  }
+}
+
+
+/// 도움됐어요/불편해요 피드백. 불편해요면 사유 칩(자유 입력 없음)을 고른 뒤 보낸다.
+/// 불쾌한 표현을 찾기 위한 용도이며 적중률을 묻지 않는다.
+class _FeedbackBar extends ConsumerStatefulWidget {
+  final int childId;
+  final String target; // note | detail
+  final String question;
+  const _FeedbackBar({super.key, required this.childId, required this.target, required this.question});
+
+  @override
+  ConsumerState<_FeedbackBar> createState() => _FeedbackBarState();
+}
+
+class _FeedbackBarState extends ConsumerState<_FeedbackBar> {
+  static const _reasons = [
+    ('expression', '표현이 불편해요'),
+    ('not_fit', '우리 아이와 안 맞아요'),
+    ('hard_to_understand', '이해하기 어려워요'),
+  ];
+  bool _asking = false; // 불편해요를 눌러 사유를 고르는 중
+  final Set<String> _picked = {};
+  bool _sending = false;
+  bool _done = false;
+
+  Future<void> _send(String rating) async {
+    setState(() => _sending = true);
+    try {
+      await ref.read(dioProvider).post('/saju/children/${widget.childId}/feedback', data: {
+        'target': widget.target,
+        'rating': rating,
+        if (rating == 'uncomfortable') 'reasons': _picked.toList(),
+      });
+      if (mounted) setState(() { _done = true; _sending = false; });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(sajuErrorMessage(e, fallback: '의견을 보내지 못했어요.'))),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final grey = TextStyle(fontSize: 13, color: Colors.grey.shade700);
+    if (_done) return Text('의견 고마워요. 더 나은 문구를 만드는 데 쓸게요.', style: grey);
+    if (_asking) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('어떤 점이 불편했나요? (여러 개 선택 가능)', style: grey),
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final r in _reasons)
+            FilterChip(
+              label: Text(r.$2, style: const TextStyle(fontSize: 12)),
+              selected: _picked.contains(r.$1),
+              onSelected: (on) => setState(() => on ? _picked.add(r.$1) : _picked.remove(r.$1)),
+            ),
+        ]),
+        const SizedBox(height: 6),
+        Row(children: [
+          TextButton(onPressed: _sending ? null : () => setState(() { _asking = false; _picked.clear(); }), child: const Text('취소')),
+          const Spacer(),
+          FilledButton.tonal(onPressed: _sending ? null : () => _send('uncomfortable'), child: const Text('보내기')),
+        ]),
+      ]);
+    }
+    return Row(children: [
+      Expanded(child: Text(widget.question, style: grey)),
+      TextButton.icon(
+        onPressed: _sending ? null : () => _send('helpful'),
+        icon: const Icon(Icons.thumb_up_alt_outlined, size: 16),
+        label: const Text('도움됐어요', style: TextStyle(fontSize: 12)),
+      ),
+      TextButton.icon(
+        onPressed: _sending ? null : () => setState(() => _asking = true),
+        icon: const Icon(Icons.thumb_down_alt_outlined, size: 16),
+        label: const Text('불편해요', style: TextStyle(fontSize: 12)),
+      ),
+    ]);
   }
 }

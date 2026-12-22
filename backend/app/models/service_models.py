@@ -110,6 +110,23 @@ class ChildSajuProfile(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+class SajuFeedback(Base):
+    """기질 노트 피드백(도움됐어요/불편해요). 불쾌한 표현을 찾기 위한 용도이며 적중률 지표로 쓰지 않는다.
+
+    계정·자녀·노트와 연결하지 않는다(user_id·child_id·명식 미저장). 기질 키가 계정에 묶이면 자녀가 1명인 회원은
+    자녀 기질을 특정할 수 있고 동의 철회 뒤에도 남기 때문이다. 규칙표 버전과 기질 키(십성)만 남겨 문구별로 집계한다.
+    """
+    __tablename__ = "saju_feedback"
+
+    id = Column(Integer, primary_key=True)
+    target = Column(String(10), nullable=False)      # note | detail(AI 해설)
+    rating = Column(String(20), nullable=False)      # helpful | uncomfortable
+    reasons = Column(JSONB, nullable=True)           # ["expression", "not_fit", "hard_to_understand"]
+    trait_keys = Column(JSONB, nullable=True)        # 주된·보조 기질 키(십성) 목록 — 문구별 집계용
+    rule_set_version = Column(String(40), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class UserFcmToken(Base):
     """기기별 FCM 푸시 토큰. 한 계정이 여러 기기(모바일/PC 웹 등)에서 동시에
     알림을 받을 수 있도록 users.fcm_token(단일 컬럼, deprecated) 대신 사용."""
