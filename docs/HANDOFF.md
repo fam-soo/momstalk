@@ -37,6 +37,21 @@
 - 검증: 백엔드 사주·학원 기질 테스트 91 passed(로컬 Python 3.13, `--noconftest`), `flutter analyze` 새 오류 0, `flutter build web` 성공. 전체 pytest(Docker)와 브라우저 실사용은 **확인 못 함**
 - 사용자 확인 필요: 동의 초안 v2(14세 이상 본인 동의를 보호자 체크로만 받는 방식, Gemini에 기질 라벨 전송)는 법률 자문 대상
 
+## 0-00. 기질 노트 AI 해설 (2026-12-22, 브랜치 `feature/temperament-ai-detail`, 커밋 전)
+
+사용자 결정: 해금 = 학원 후기 1건당 자녀 1명(설계 원안) · 국외 이전 **별도 동의+기록** · **바로 공개**(법률 검토는 Google 보관 기간 확인 전 공개 보류를 권고 → 사용자 위험 감수).
+
+| 항목 | 구현 |
+| --- | --- |
+| API | `POST /saju/children/{id}/note/detail` (`agree_overseas_transfer: true` 필수). 조회 응답에 `detail_text`, `can_unlock_detail`(선택 필드) |
+| 해금 | 숨김·시드 아닌 내 후기 중 앞뒤 공백 뺀 본문 50자 이상 수 > `users.saju_detail_unlocks`. 횟수는 노트 밖에 기록 → 노트 삭제·재등록으로 초기화 안 됨 |
+| 동시성·비용 | 조건부 UPDATE로 노트(동의 시각)·해금 횟수를 먼저 예약·커밋 후 Gemini 호출(10초). 실패·검사 탈락이면 되돌림(해금 유지). 2분 넘은 예약은 다시 잡을 수 있음. 생성 시도 사용자당 하루 5회(Redis, 장애 시 통과) |
+| AI 전송 | 기질 문장·추천 학습 방법·학습 방식 이름·학교급만. 금지어 전체를 프롬프트에 명시, 생성문은 금지어+명리 용어 검사 |
+| DB | 마이그레이션 **0047**: `child_saju_profile.detail_consent_version·detail_consent_at`, `users.saju_detail_unlocks`(기본 0). 이미 있으면 건너뜀 |
+| 화면 | 노트 바깥 겹에 'AI 해설' 카드(상단 "AI가 작성한 참고용 해설이에요"), 국외 이전 동의 대화상자(제28조의8 ② 항목). 후기 작성 화면 해금 고지(saju_enabled 계정만) |
+| 검증 | 백엔드 98 passed(`--noconftest`), analyze 새 오류 0, build web 성공, 독립 리뷰 지적(재등록 무한 해금·동시 요청·탈락 재시도·트랜잭션 점유 등) 반영. **확인 못 함**: alembic 실제 적용(로컬 미설치·Docker 꺼짐), 실제 Gemini 응답의 검사 탈락률, 브라우저 실사용 |
+| 남은 일 | Google 보관 기간·연락처를 약관에서 확인해 동의 문구에 기재. 규칙표 버전이 바뀔 때 재생성은 미구현(설계 6장). 생성 중 노트가 재등록되면 해금은 쓴 것으로 처리(이미 과금) |
+
 ## 0. 별도 작업 현황
 
 | 항목 | 상태 | 다음 |
