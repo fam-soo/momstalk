@@ -123,10 +123,11 @@ async def delete_profile(db: AsyncSession, child_id: int) -> bool:
     return (result.rowcount or 0) > 0
 
 
-def to_response(profile: ChildSajuProfile, can_unlock_detail: bool = False) -> SajuProfileResponse:
+def to_response(profile: ChildSajuProfile, can_unlock_detail: bool = False,
+                school_type: str | None = None) -> SajuProfileResponse:
     rules = load_rule_set()
     traits = [
-        SajuTrait(**{k: v for k, v in trait_view(Trait(t["ten_god"], t["role"], t["share"], tuple(t["rule_ids"])), rules).items()
+        SajuTrait(**{k: v for k, v in trait_view(Trait(t["ten_god"], t["role"], t["share"], tuple(t["rule_ids"])), rules, school_type).items()
                      if k != "rule_ids"})
         for t in profile.trait_candidates
     ]
