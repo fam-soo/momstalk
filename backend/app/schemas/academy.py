@@ -199,6 +199,9 @@ class AcademyMatchResult(BaseModel):
     academy: AcademyResponse
     match_score: int                    # 0~100
     match_reasons: list[str] = []       # 매칭 근거 짧은 설명
+    # '기질과 맞는 점': 보호자가 기질 힌트로 채운 설문 칸(saju_hint_fields)에서 맞은 근거만.
+    # 화면은 카드 맨 위에 따로 보여 준다. 선택 필드라 기존 클라이언트 영향 없음
+    temperament_reasons: list[str] = []
 
 
 class RecommendationResponse(BaseModel):
