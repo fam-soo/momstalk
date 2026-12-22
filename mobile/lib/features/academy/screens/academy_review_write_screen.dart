@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api_client.dart';
 import '../../../core/main_bottom_nav.dart';
+import '../../../core/user_profile_provider.dart';
 
 class AcademyReviewWriteScreen extends ConsumerStatefulWidget {
   final int academyId;
@@ -598,6 +599,12 @@ class _AcademyReviewWriteScreenState extends ConsumerState<AcademyReviewWriteScr
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
           ),
         ),
+        // 후기 보상 고지(법률 검토 Q7): 별점·긍정 여부와 무관하게 같은 혜택. 기질 기능이 켜진 계정에만 보인다
+        if (ref.watch(userProfileProvider).valueOrNull?['saju_enabled'] == true) ...[
+          const SizedBox(height: 6),
+          Text('후기를 50자 이상 쓰면 자녀 1명의 기질 노트 AI 해설을 열 수 있어요. 좋은 후기·아쉬운 후기 모두 같아요.',
+              style: TextStyle(fontSize: 12, height: 1.4, color: Colors.grey.shade600)),
+        ],
         const SizedBox(height: 20),
 
         // ── 공개 방식 (익명 / 닉네임 / 인증 닉네임) ────────────

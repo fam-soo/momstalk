@@ -185,6 +185,11 @@ class RateLimit:
         await _check(f"rl:acad_detail:{ip}", limit=60, window_sec=60, request=request)
 
     @staticmethod
+    async def saju_detail(user_id: int) -> None:
+        """기질 노트 AI 해설 생성 시도: 사용자당 하루 5회(유료 Gemini 호출 — 검사 탈락 재시도 남용 방지)"""
+        await _check(f"rl:saju_detail:{user_id}", limit=5, window_sec=86400)
+
+    @staticmethod
     async def school_search(request: Request) -> None:
         """학교 검색: IP당 1분에 20회"""
         ip = rate_key(request)

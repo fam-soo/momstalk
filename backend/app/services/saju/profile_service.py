@@ -123,7 +123,7 @@ async def delete_profile(db: AsyncSession, child_id: int) -> bool:
     return (result.rowcount or 0) > 0
 
 
-def to_response(profile: ChildSajuProfile) -> SajuProfileResponse:
+def to_response(profile: ChildSajuProfile, can_unlock_detail: bool = False) -> SajuProfileResponse:
     rules = load_rule_set()
     traits = [
         SajuTrait(**{k: v for k, v in trait_view(Trait(t["ten_god"], t["role"], t["share"], tuple(t["rule_ids"])), rules).items()
@@ -148,6 +148,8 @@ def to_response(profile: ChildSajuProfile) -> SajuProfileResponse:
         career_notice=rules["career"]["notice"],
         message=None if traits else rules["messages"]["no_common_trait"],
         has_detail=profile.detail_text is not None,
+        detail_text=profile.detail_text,
+        can_unlock_detail=profile.detail_text is None and bool(profile.trait_candidates) and can_unlock_detail,
         disclaimer=rules["messages"]["disclaimer"],
         engine_version=profile.engine_version,
         rule_set_version=profile.rule_set_version,

@@ -99,6 +99,9 @@ class ChildSajuProfile(Base):
     survey_hints = Column(JSONB, nullable=False)          # [{"field", "value", "source", "rule_id"}]
     detail_text = Column(Text, nullable=True)             # AI 상세 해설(해금 시 생성)
     detail_generated_at = Column(DateTime, nullable=True)
+    # AI 해설을 열 때 받은 국외 이전(Gemini) 별도 동의 기록(법률 검토 Q3). 해금한 자녀 수 집계에도 쓴다
+    detail_consent_version = Column(String(40), nullable=True)
+    detail_consent_at = Column(DateTime, nullable=True)
     engine_version = Column(String(40), nullable=False)
     rule_set_version = Column(String(40), nullable=False)
     consent_version = Column(String(40), nullable=False)
@@ -182,6 +185,8 @@ class User(Base):
     kakao_id = Column(String(30), nullable=True, index=True)
     # 자녀 추가·인증 캡처 심사 면제 권한 (관리자 부여)
     is_trusted = Column(Boolean, default=False, server_default="false")
+    # 기질 노트 AI 해설 해금에 쓴 횟수. 노트를 지우거나 다시 만들어도 줄지 않는다(후기 1건으로 반복 생성 방지)
+    saju_detail_unlocks = Column(Integer, nullable=False, default=0, server_default="0")
     # 관리자 전용 자격증명 (일반 유저는 null)
     admin_username = Column(String(50), unique=True, nullable=True)
     admin_password_hash = Column(String(128), nullable=True)

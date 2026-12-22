@@ -12,11 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, optional_bearer_scheme
 from app.core.config import settings
+from app.core.rate_limit import RateLimit
 from app.core.security import decode_token
 from app.db import get_service_db
 from app.models.service_models import User
-from app.schemas.saju import SajuCreateResult, SajuProfileCreate, SajuProfileResponse
-from app.services.saju import profile_service
+from app.schemas.saju import SajuCreateResult, SajuDetailCreate, SajuProfileCreate, SajuProfileResponse
+from app.services.saju import detail_service, profile_service
 from app.services.saju.access import saju_enabled_for
 from app.services.saju.manseryeok import ManseryeokError
 from app.services.saju.ruleset import analyze
@@ -90,7 +91,8 @@ async def create_profile(
     if pillars.needs_time_period and req.time_period is None:
         return SajuCreateResult(needs_time_period=True)  # 저장하지 않음. 화면에서 오전/오후를 묻는다
     profile = await profile_service.save_profile(db, child_id, pillars, analyze(pillars), basis)
-    return SajuCreateResult(needs_time_period=False, profile=profile_service.to_response(profile))
+    return SajuCreateResult(needs_time_period=False, profile=profile_service.to_response(
+        profile, await detail_service.can_unlock_child(db, user, profile)))
 
 
 @router.get("/children/{child_id}/profile", response_model=SajuProfileResponse)
@@ -103,7 +105,37 @@ async def read_profile(
     profile = await profile_service.get_profile(db, child_id)
     if profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="성향 노트가 없어요.")
-    return profile_service.to_response(profile)
+    return profile_service.to_response(profile, await detail_service.can_unlock_child(db, user, profile))
+
+
+@router.post("/children/{child_id}/note/detail", response_model=SajuProfileResponse)
+async def create_detail(
+    child_id: int,
+    req: SajuDetailCreate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_service_db),
+) -> SajuProfileResponse:
+    """AI 해설 열기(후기 해금 + 국외 이전 동의). 이미 열었으면 저장된 해설을 그대로 돌려준다."""
+    child = await profile_service.get_owned_child(db, user, child_id)
+    if child is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_CHILD_NOT_FOUND)
+    profile = await profile_service.get_profile(db, child_id)
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="성향 노트가 없어요.")
+    if profile.detail_text is None:
+        await RateLimit.saju_detail(user.id)  # 유료 호출 시도 횟수 제한(이미 만든 해설 조회는 제외)
+    try:
+        await detail_service.create_detail(db, user, child, profile)
+    except detail_service.DetailNotAvailable as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from None
+    except detail_service.DetailInProgress as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from None
+    except detail_service.DetailGenerationFailed:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="지금은 AI 해설을 만들 수 없어요. 잠시 후 다시 시도해 주세요. 해금 기회는 그대로 남아 있어요.") from None
+    db.expire_all()  # 조건부 UPDATE로 바뀐 값을 다시 읽는다
+    profile = await profile_service.get_profile(db, child_id)
+    return profile_service.to_response(profile, await detail_service.can_unlock_child(db, user, profile))
 
 
 @router.delete("/children/{child_id}/profile", status_code=status.HTTP_204_NO_CONTENT)
