@@ -11,6 +11,8 @@ import '../../../core/constants.dart';
 import '../../../core/kst_time.dart';
 import '../../../core/notification_bell.dart';
 import '../../../core/refresh_bus.dart';
+import '../../../core/landing_variant.dart';
+import '../../saju/saju_common.dart';
 import '../../saju/widgets/saju_login_dialog.dart';
 import 'post_list_widget.dart';
 
@@ -278,7 +280,7 @@ class _RegionBoardScreenState extends ConsumerState<RegionBoardScreen> {
     );
   }
 
-  /// 로그인 전이면 안내 후 로그인 화면으로, 로그인 상태면 사주 탭으로.
+  /// 로그인 전이면 안내 후 로그인 화면으로, 로그인 상태면 성향 탭으로.
   Future<void> _onSajuTap() async {
     final token = await ref.read(tokenStorageProvider).read(AppConstants.tokenKey);
     if (!mounted) return;
@@ -290,7 +292,8 @@ class _RegionBoardScreenState extends ConsumerState<RegionBoardScreen> {
   }
 }
 
-/// 로그인 전 메인 상단 히어로 — '사주 기반 학원 추천' 홍보. 효능·정확성 표현 없음.
+/// 로그인 전 메인 상단 히어로(두 겹 설계 바깥 겹). 기본은 기질 문구, `?v=myeongri` 유입이면 명리 문구.
+/// 효능·정확성 표현 없음. 명리 고지 한 줄은 항상 보인다.
 class _SajuHero extends StatelessWidget {
   final VoidCallback onTap;
   const _SajuHero({required this.onTap});
@@ -298,6 +301,7 @@ class _SajuHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final myeongri = isMyeongriChannel;
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -310,21 +314,23 @@ class _SajuHero extends StatelessWidget {
         Row(children: [
           Icon(Icons.auto_awesome, size: 18, color: cs.primary),
           const SizedBox(width: 6),
-          Text('사주 기반 학원 추천', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.primary)),
+          Text('기질 맞춤 학원 찾기', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: cs.primary)),
         ]),
         const SizedBox(height: 8),
-        const Text('사주로 보는\n우리 아이 학원 추천',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, height: 1.3)),
+        Text(myeongri ? '사주 명리로 보는\n우리 아이 기질' : '우리 아이 기질에 맞는\n학원 찾기',
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, height: 1.3)),
         const SizedBox(height: 6),
-        Text('생년월일로 학습 성향을 살펴보고, 학부모 후기에서 학원을 골라 드려요.',
+        Text('아이 기질을 살펴보고, 학부모 후기에서 잘 맞을 수 있는 학원을 골라 드려요.',
             style: TextStyle(fontSize: 12.5, height: 1.5, color: Colors.grey.shade800)),
+        const SizedBox(height: 4),
+        Text('$temperamentMyeongriNotice.', style: TextStyle(fontSize: 11.5, height: 1.5, color: Colors.grey.shade700)),
         const SizedBox(height: 14),
         SizedBox(
           width: double.infinity,
           child: FilledButton.icon(
             onPressed: onTap,
             icon: const Icon(Icons.auto_awesome, size: 18),
-            label: const Text('사주 조회하기', style: TextStyle(fontWeight: FontWeight.bold)),
+            label: const Text('우리 아이 기질 알아보기', style: TextStyle(fontWeight: FontWeight.bold)),
             style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 13)),
           ),
         ),

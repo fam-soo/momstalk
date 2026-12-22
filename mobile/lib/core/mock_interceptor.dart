@@ -255,7 +255,7 @@ class MockInterceptor extends Interceptor {
     ],
     'message': null,
     'has_detail': false,
-    'disclaimer': '간단한 규칙으로 계산한 사주 기반 참고용 해설이며 과학적으로 검증되지 않았어요. 학습·진로 결정은 아이와 충분히 이야기해 정해 주세요.',
+    'disclaimer': '태어난 날·시간을 동양 명리 방식에 따라 간단한 규칙으로 풀어 본 참고용 기질이며 과학적으로 검증되지 않았어요. 학습·진로 결정은 아이와 충분히 이야기해 정해 주세요.',
     'engine_version': 'mock',
     'rule_set_version': 'mock',
   };

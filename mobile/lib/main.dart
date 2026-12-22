@@ -10,11 +10,13 @@ import 'package:kakao_flutter_sdk_user/kakao_flutter_sdk_user.dart';
 import 'core/api_client.dart';
 import 'core/constants.dart';
 import 'core/firebase_web_options.dart';
+import 'core/landing_variant.dart';
 import 'core/router.dart';
 import 'core/theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  captureLandingVariant(); // 라우터가 주소를 바꾸기 전에 유입 채널(?v=) 기록
   KakaoSdk.init(
     nativeAppKey: AppConstants.kakaoNativeAppKey,
     javaScriptAppKey: AppConstants.kakaoJavaScriptKey,

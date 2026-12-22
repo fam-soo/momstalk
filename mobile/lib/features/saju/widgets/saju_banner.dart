@@ -33,7 +33,7 @@ class SajuBanner extends ConsumerWidget {
               Icon(Icons.auto_stories_outlined, size: 18, color: cs.primary),
               const SizedBox(width: 8),
               const Expanded(
-                child: Text('새 기능 · 자녀 성향 노트를 만들어 보세요', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                child: Text('새 기능 · 우리 아이 기질을 알아보세요', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               ),
               Icon(Icons.chevron_right, size: 18, color: cs.primary),
             ]),
