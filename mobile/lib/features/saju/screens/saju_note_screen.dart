@@ -26,6 +26,7 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
   bool _loading = true;
   String? _error;
   bool _deleting = false;
+  bool _detailLoading = false;
   bool _myeongriOpen = false;
 
   static const _elementColors = {
@@ -87,6 +88,73 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
     } catch (e) {
       if (mounted) setState(() { _error = '기질 노트를 불러오지 못했어요.'; _loading = false; });
     }
+  }
+
+  /// AI 해설 열기: 국외 이전 별도 동의(법률 검토 Q3) → 서버가 해금 조건 확인 후 생성·저장.
+  Future<void> _openDetail() async {
+    final agreed = await showDialog<bool>(context: context, builder: (_) => const _DetailConsentDialog());
+    if (agreed != true || !mounted) return;
+    setState(() => _detailLoading = true);
+    try {
+      final resp = await ref.read(dioProvider).post(
+        '/saju/children/${widget.childId}/note/detail',
+        data: {'agree_overseas_transfer': true},
+      );
+      if (!mounted) return;
+      setState(() { _profile = Map<String, dynamic>.from(resp.data as Map); _detailLoading = false; });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _detailLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(sajuErrorMessage(e, fallback: 'AI 해설을 열지 못했어요. 잠시 후 다시 시도해 주세요.'))),
+      );
+    }
+  }
+
+  Widget _detailCard(Map<String, dynamic> p) {
+    final cs = Theme.of(context).colorScheme;
+    final text = p['detail_text'] as String?;
+    final canUnlock = p['can_unlock_detail'] == true;
+    final label = Row(children: [
+      Icon(Icons.auto_awesome, size: 16, color: cs.primary),
+      const SizedBox(width: 6),
+      Text('AI 해설', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: cs.primary)),
+    ]);
+    if (text != null && text.isNotEmpty) {
+      return _plainCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        label,
+        const SizedBox(height: 4),
+        // AI 생성물 표시(법률 검토 Q6): 해설 영역 상단에 고정
+        Text('AI가 작성한 참고용 해설이에요', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+        const SizedBox(height: 10),
+        Text(text, style: const TextStyle(fontSize: 14, height: 1.65)),
+      ]));
+    }
+    return _plainCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      label,
+      const SizedBox(height: 6),
+      Text(
+        canUnlock
+            ? '학원 후기를 써 주셔서 AI 해설을 열 수 있어요. 기질을 조금 더 풀어서 설명해 드려요.'
+            : '학원 후기를 1건(50자 이상) 쓰면 자녀 1명의 AI 해설을 열 수 있어요. 좋은 후기·아쉬운 후기 모두 같아요.',
+        style: const TextStyle(fontSize: 13, height: 1.55),
+      ),
+      const SizedBox(height: 10),
+      SizedBox(
+        width: double.infinity,
+        child: canUnlock
+            ? FilledButton(
+                onPressed: _detailLoading ? null : _openDetail,
+                child: _detailLoading
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Text('AI 해설 열기'),
+              )
+            : OutlinedButton(
+                onPressed: () => context.go('/academy'),
+                child: const Text('학원 후기 쓰러 가기'),
+              ),
+      ),
+    ]));
   }
 
   Future<void> _delete() async {
@@ -164,6 +232,10 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
               padding: const EdgeInsets.only(top: 2),
               child: Text(message, style: TextStyle(fontSize: 13, height: 1.5, color: Colors.grey.shade700)),
             ),
+        ],
+        if (traits.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          _detailCard(p),
         ],
         if (career.isNotEmpty) ...[
           const SizedBox(height: 16),
@@ -458,6 +530,61 @@ class _SajuNoteScreenState extends ConsumerState<SajuNoteScreen> {
           ),
         ),
       ]),
+    );
+  }
+}
+
+
+/// AI 해설 국외 이전 별도 동의(개인정보 보호법 제28조의8 제2항 고지 항목). 문구는 docs/SAJU_CONSENT_DRAFT.md 2장.
+class _DetailConsentDialog extends StatefulWidget {
+  const _DetailConsentDialog();
+
+  @override
+  State<_DetailConsentDialog> createState() => _DetailConsentDialogState();
+}
+
+class _DetailConsentDialogState extends State<_DetailConsentDialog> {
+  bool _agree = false;
+
+  static const _rows = [
+    ('이전 항목', '아이 기질 문장, 잘 맞을 수 있는 학습 방법, 학습 방식 이름, 학교급(미취학·초·중·고). 생년월일·계산 결과(네 기둥)·이름·별칭·학교명은 보내지 않아요.'),
+    ('이전받는 자', 'Google LLC (Gemini API, 유료)'),
+    ('이전 국가·시기·방법', '싱가포르 등 Google 데이터센터 소재국. AI 해설을 열 때 암호화된 네트워크(HTTPS)로 전송해요.'),
+    ('이용 목적·보유 기간', 'AI 해설 문장 생성. Google 유료 API 약관에 따라 AI 학습에 쓰이지 않으며, 정책 위반 감지를 위해 제한된 기간 보관될 수 있어요. 만든 해설은 맘스토크 서버에 저장되고 기질 노트를 삭제하면 함께 지워져요.'),
+    ('거부할 권리', '동의하지 않을 수 있어요. 동의하지 않으면 AI 해설만 볼 수 없고, 기질 노트와 다른 서비스는 그대로 이용할 수 있어요.'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('AI 해설을 열기 전에 확인해 주세요'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('AI 해설은 Google의 AI 서비스(Gemini)로 문장을 만들어요. 이때 아래 정보가 국외로 이전돼요.',
+              style: TextStyle(fontSize: 13, height: 1.5)),
+          const SizedBox(height: 12),
+          for (final r in _rows)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(r.$1, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
+                const SizedBox(height: 2),
+                Text(r.$2, style: const TextStyle(fontSize: 13, height: 1.5)),
+              ]),
+            ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('(필수) 위 내용을 확인했고 국외 이전에 동의합니다.', style: TextStyle(fontSize: 14, height: 1.45)),
+            value: _agree,
+            onChanged: (v) => setState(() => _agree = v ?? false),
+          ),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
+        FilledButton(onPressed: _agree ? () => Navigator.pop(context, true) : null, child: const Text('동의하고 열기')),
+      ],
     );
   }
 }
