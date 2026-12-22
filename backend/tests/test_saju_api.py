@@ -27,7 +27,7 @@ from app.api.deps import get_current_user  # noqa: E402
 from app.api.v1 import saju as saju_api  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.db import get_service_db  # noqa: E402
-from app.models.service_models import Base, ChildSajuProfile, User, UserChild  # noqa: E402
+from app.models.service_models import AcademyReview, Base, ChildSajuProfile, User, UserChild  # noqa: E402
 
 
 @compiles(JSONB, "sqlite")
@@ -46,7 +46,7 @@ async def env(monkeypatch):
                                  connect_args={"check_same_thread": False})
     async with engine.begin() as conn:
         await conn.run_sync(lambda c: Base.metadata.create_all(
-            c, tables=[User.__table__, UserChild.__table__, ChildSajuProfile.__table__]))
+            c, tables=[User.__table__, UserChild.__table__, ChildSajuProfile.__table__, AcademyReview.__table__]))
     Session = async_sessionmaker(engine, expire_on_commit=False)
     async with Session() as s:
         owner, other = User(member_grade="member"), User(member_grade="member")
@@ -69,7 +69,8 @@ async def env(monkeypatch):
     app.dependency_overrides[get_current_user] = lambda: owner
     monkeypatch.setattr(settings, "SAJU_ENABLED", True)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        yield SimpleNamespace(client=client, child_id=child.id, other_child_id=other_child.id, Session=Session)
+        yield SimpleNamespace(client=client, child_id=child.id, other_child_id=other_child.id, Session=Session,
+                              owner_id=owner.id)
     await engine.dispose()
 
 
@@ -268,3 +269,128 @@ def test_age_limit_feb_29_birthday():
     req = SajuProfileCreate(year=2012, month=2, day=29, agree_collection=True, is_legal_guardian=True)
     assert is_under_age_limit(req, date(2026, 2, 28)) is True   # 평년에는 3월 1일에 만 14세
     assert is_under_age_limit(req, date(2026, 3, 1)) is False
+
+
+# ---------- AI 해설(해금 + 국외 이전 동의) ----------
+
+DETAIL = "/api/v1/saju/children/{}/note/detail"
+SAFE_TEXT = "관심 있는 분야를 스스로 깊이 파고드는 편일 수 있어요. 개념을 충분히 이해할 시간을 주면 편하게 배울 수 있어요."
+
+
+async def _add_review(env, text="가" * 50, **kw):
+    async with env.Session() as s:
+        s.add(AcademyReview(academy_id=1, author_id=env.owner_id, review_text=text, rating=4, **kw))
+        await s.commit()
+
+
+@pytest.fixture()
+def gemini(monkeypatch):
+    from app.services.saju import detail_service
+    calls: list[str] = []
+    monkeypatch.setattr(settings, "GOOGLE_API_KEY", "x")
+
+    def fake(prompt: str) -> str:
+        calls.append(prompt)
+        return SAFE_TEXT
+    monkeypatch.setattr(detail_service, "_call_gemini_sync", fake)
+    return SimpleNamespace(calls=calls, set=lambda f: monkeypatch.setattr(detail_service, "_call_gemini_sync", f))
+
+
+async def test_detail_needs_review_and_consent(env, gemini):
+    await env.client.post(BASE.format(env.child_id), json=SOLAR_WITH_TIME)
+    assert (await env.client.get(BASE.format(env.child_id))).json()["can_unlock_detail"] is False
+    assert (await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})).status_code == 403
+
+    await _add_review(env, text="짧은 후기")          # 50자 미만
+    await _add_review(env, is_hidden=True)            # 숨김
+    await _add_review(env, is_seed=True)              # 시드
+    assert (await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})).status_code == 403
+
+    await _add_review(env)
+    assert (await env.client.get(BASE.format(env.child_id))).json()["can_unlock_detail"] is True
+    assert (await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": False})).status_code == 422
+
+    resp = await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})
+    body = resp.json()
+    assert resp.status_code == 200 and body["detail_text"] == SAFE_TEXT and body["has_detail"] is True
+    assert body["can_unlock_detail"] is False
+    async with env.Session() as s:
+        row = (await s.execute(select(ChildSajuProfile))).scalar_one()
+    assert row.detail_consent_version and row.detail_consent_at is not None
+
+    # 다시 불러도 새로 만들지 않는다
+    again = await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})
+    assert again.json()["detail_text"] == SAFE_TEXT and len(gemini.calls) == 1
+
+
+async def test_detail_prompt_has_no_birth_data_or_pillars(env, gemini):
+    await env.client.post(BASE.format(env.child_id), json=SOLAR_WITH_TIME)
+    await _add_review(env)
+    await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})
+    prompt = gemini.calls[0]
+    async with env.Session() as s:
+        row = (await s.execute(select(ChildSajuProfile))).scalar_one()
+    for leaked in ("2018", "05-15", row.day_pillar, *(t["ten_god"] for t in row.trait_candidates)):
+        assert leaked not in prompt.split("[아이 기질 정보]")[1]
+    assert "초등학생" in prompt
+
+
+async def test_detail_banned_text_is_not_saved_and_unlock_kept(env, gemini):
+    await env.client.post(BASE.format(env.child_id), json=SOLAR_WITH_TIME)
+    await _add_review(env)
+    gemini.set(lambda p: "사주로 보면 반드시 성공해요.")
+    resp = await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})
+    assert resp.status_code == 503 and "사주로" not in resp.text
+    after = (await env.client.get(BASE.format(env.child_id))).json()
+    assert after["detail_text"] is None and after["can_unlock_detail"] is True
+    async with env.Session() as s:
+        assert (await s.execute(select(ChildSajuProfile))).scalar_one().detail_consent_at is None
+
+
+async def test_detail_other_users_child_is_404(env, gemini):
+    resp = await env.client.post(DETAIL.format(env.other_child_id), json={"agree_overseas_transfer": True})
+    assert resp.status_code == 404
+
+
+async def test_detail_unlock_not_reset_by_recreating_note(env, gemini):
+    await env.client.post(BASE.format(env.child_id), json=SOLAR_WITH_TIME)
+    await _add_review(env, text="가" * 49 + "\n\n\n")   # 줄바꿈을 빼면 49자 → 인정 안 됨
+    assert (await env.client.get(BASE.format(env.child_id))).json()["can_unlock_detail"] is False
+    await _add_review(env, text="  " + "가" * 50 + "  ")
+    assert (await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})).status_code == 200
+
+    # 노트를 지우고 다시 만들어도 후기 1건으로는 다시 열 수 없다
+    await env.client.delete(BASE.format(env.child_id))
+    await env.client.post(BASE.format(env.child_id), json=SOLAR_WITH_TIME)
+    assert (await env.client.get(BASE.format(env.child_id))).json()["can_unlock_detail"] is False
+    assert (await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})).status_code == 403
+    assert len(gemini.calls) == 1
+
+
+async def test_detail_stale_reservation_can_be_retaken_without_new_unlock(env, gemini):
+    from datetime import datetime, timedelta
+    await env.client.post(BASE.format(env.child_id), json=SOLAR_WITH_TIME)
+    await _add_review(env)
+    async with env.Session() as s:  # 서버가 생성 중 죽어 예약만 남은 상황
+        row = (await s.execute(select(ChildSajuProfile))).scalar_one()
+        row.detail_consent_version, row.detail_consent_at = "v", datetime.utcnow() - timedelta(minutes=5)
+        user = await s.get(User, env.owner_id)
+        user.saju_detail_unlocks = 1
+        await s.commit()
+    assert (await env.client.get(BASE.format(env.child_id))).json()["can_unlock_detail"] is True
+    resp = await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})
+    assert resp.status_code == 200 and resp.json()["detail_text"] == SAFE_TEXT
+    async with env.Session() as s:
+        assert (await s.get(User, env.owner_id)).saju_detail_unlocks == 1  # 다시 올리지 않음
+
+
+async def test_detail_in_progress_reservation_is_409(env, gemini):
+    from datetime import datetime
+    await env.client.post(BASE.format(env.child_id), json=SOLAR_WITH_TIME)
+    await _add_review(env)
+    async with env.Session() as s:  # 다른 요청이 방금 예약함
+        row = (await s.execute(select(ChildSajuProfile))).scalar_one()
+        row.detail_consent_version, row.detail_consent_at = "v", datetime.utcnow()
+        await s.commit()
+    resp = await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})
+    assert resp.status_code == 409 and gemini.calls == []

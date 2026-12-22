@@ -92,9 +92,23 @@ class SajuProfileResponse(BaseModel):
     career_notice: Optional[str] = None
     message: Optional[str] = None  # 성향을 정하지 못했을 때 안내
     has_detail: bool
+    detail_text: Optional[str] = None  # AI 해설(열었을 때만). 화면에 'AI가 작성한 참고용 해설' 표시
+    can_unlock_detail: bool = False  # 지금 이 자녀의 AI 해설을 열 수 있는지(후기 수 > 이미 연 자녀 수)
     disclaimer: str
     engine_version: str
     rule_set_version: str
+
+
+class SajuDetailCreate(BaseModel):
+    """AI 해설 열기. Gemini 국외 이전 별도 동의(법률 검토 Q3)가 필수."""
+    agree_overseas_transfer: bool
+
+    @field_validator("agree_overseas_transfer")
+    @classmethod
+    def must_agree(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("국외 이전에 동의해야 AI 해설을 열 수 있어요.")
+        return v
 
 
 class SajuCreateResult(BaseModel):
