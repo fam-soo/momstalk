@@ -98,7 +98,7 @@ def build_prompt(profile: ChildSajuProfile, school_type: str | None) -> str:
         lines.append(f"- 학교급: {school}")
     for t in profile.trait_candidates or []:
         trait = Trait(t["ten_god"], t["role"], t["share"], tuple(t.get("rule_ids") or ()))
-        view = trait_view(trait, rules)
+        view = trait_view(trait, rules, school_type)
         style = career_view(trait, rules)["learning_style"]
         role = "주된 기질" if t["role"] == "primary" else "보조 기질"
         lines.append(f"- {role}: {view['text']}. 잘 맞을 수 있는 학습 방법: {view['method']}. "

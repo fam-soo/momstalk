@@ -15,8 +15,10 @@ from app.core.config import settings
 from app.core.rate_limit import RateLimit
 from app.core.security import decode_token
 from app.db import get_service_db
-from app.models.service_models import User
-from app.schemas.saju import SajuCreateResult, SajuDetailCreate, SajuProfileCreate, SajuProfileResponse
+from app.models.service_models import SajuFeedback, User, UserChild
+from app.schemas.saju import (
+    SajuCreateResult, SajuDetailCreate, SajuFeedbackCreate, SajuProfileCreate, SajuProfileResponse,
+)
 from app.services.saju import detail_service, profile_service
 from app.services.saju.access import saju_enabled_for
 from app.services.saju.manseryeok import ManseryeokError
@@ -66,9 +68,11 @@ async def saju_validation_exception_handler(request: Request, exc: RequestValida
 _CHILD_NOT_FOUND = "자녀 정보를 찾을 수 없어요."
 
 
-async def _owned_child_or_404(db: AsyncSession, user: User, child_id: int) -> None:
-    if await profile_service.get_owned_child(db, user, child_id) is None:
+async def _owned_child_or_404(db: AsyncSession, user: User, child_id: int) -> UserChild:
+    child = await profile_service.get_owned_child(db, user, child_id)
+    if child is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_CHILD_NOT_FOUND)
+    return child
 
 
 @router.post("/children/{child_id}/profile", response_model=SajuCreateResult)
@@ -78,7 +82,8 @@ async def create_profile(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_service_db),
 ) -> SajuCreateResult:
-    await _owned_child_or_404(db, user, child_id)
+    child = await _owned_child_or_404(db, user, child_id)
+    school_type = child.school_type  # 아래 commit 뒤에는 객체가 만료돼 다시 읽을 수 없다
     try:
         pillars = profile_service.calculate(req)
     except ManseryeokError as e:
@@ -92,7 +97,7 @@ async def create_profile(
         return SajuCreateResult(needs_time_period=True)  # 저장하지 않음. 화면에서 오전/오후를 묻는다
     profile = await profile_service.save_profile(db, child_id, pillars, analyze(pillars), basis)
     return SajuCreateResult(needs_time_period=False, profile=profile_service.to_response(
-        profile, await detail_service.can_unlock_child(db, user, profile)))
+        profile, await detail_service.can_unlock_child(db, user, profile), school_type))
 
 
 @router.get("/children/{child_id}/profile", response_model=SajuProfileResponse)
@@ -101,11 +106,12 @@ async def read_profile(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_service_db),
 ) -> SajuProfileResponse:
-    await _owned_child_or_404(db, user, child_id)
+    child = await _owned_child_or_404(db, user, child_id)
     profile = await profile_service.get_profile(db, child_id)
     if profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="성향 노트가 없어요.")
-    return profile_service.to_response(profile, await detail_service.can_unlock_child(db, user, profile))
+    return profile_service.to_response(profile, await detail_service.can_unlock_child(db, user, profile),
+                                       child.school_type)
 
 
 @router.post("/children/{child_id}/note/detail", response_model=SajuProfileResponse)
@@ -116,9 +122,8 @@ async def create_detail(
     db: AsyncSession = Depends(get_service_db),
 ) -> SajuProfileResponse:
     """AI 해설 열기(후기 해금 + 국외 이전 동의). 이미 열었으면 저장된 해설을 그대로 돌려준다."""
-    child = await profile_service.get_owned_child(db, user, child_id)
-    if child is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_CHILD_NOT_FOUND)
+    child = await _owned_child_or_404(db, user, child_id)
+    school_type = child.school_type  # 아래 commit·expire_all 뒤에는 다시 읽을 수 없다
     profile = await profile_service.get_profile(db, child_id)
     if profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="성향 노트가 없어요.")
@@ -135,7 +140,32 @@ async def create_detail(
                             detail="지금은 AI 해설을 만들 수 없어요. 잠시 후 다시 시도해 주세요. 해금 기회는 그대로 남아 있어요.") from None
     db.expire_all()  # 조건부 UPDATE로 바뀐 값을 다시 읽는다
     profile = await profile_service.get_profile(db, child_id)
-    return profile_service.to_response(profile, await detail_service.can_unlock_child(db, user, profile))
+    return profile_service.to_response(profile, await detail_service.can_unlock_child(db, user, profile),
+                                       school_type)
+
+
+@router.post("/children/{child_id}/feedback", status_code=status.HTTP_204_NO_CONTENT)
+async def send_feedback(
+    child_id: int,
+    req: SajuFeedbackCreate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_service_db),
+) -> Response:
+    """도움됐어요/불편해요. 계정·자녀·노트와 연결하지 않고 규칙표 버전·기질 키만 남긴다(횟수 제한만 사용자 단위)."""
+    await _owned_child_or_404(db, user, child_id)
+    profile = await profile_service.get_profile(db, child_id)
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="성향 노트가 없어요.")
+    if req.target == "detail" and profile.detail_text is None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="AI 해설이 없어요.")
+    await RateLimit.saju_feedback(user.id)
+    db.add(SajuFeedback(
+        target=req.target, rating=req.rating, reasons=req.reasons or None,
+        trait_keys=[t["ten_god"] for t in profile.trait_candidates or []] or None,
+        rule_set_version=profile.rule_set_version,
+    ))
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/children/{child_id}/profile", status_code=status.HTTP_204_NO_CONTENT)

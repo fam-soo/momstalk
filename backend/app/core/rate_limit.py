@@ -190,6 +190,11 @@ class RateLimit:
         await _check(f"rl:saju_detail:{user_id}", limit=5, window_sec=86400)
 
     @staticmethod
+    async def saju_feedback(user_id: int) -> None:
+        """기질 노트 피드백: 사용자당 하루 20회"""
+        await _check(f"rl:saju_feedback:{user_id}", limit=20, window_sec=86400)
+
+    @staticmethod
     async def school_search(request: Request) -> None:
         """학교 검색: IP당 1분에 20회"""
         ip = rate_key(request)

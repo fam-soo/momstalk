@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 class SajuProfileCreate(BaseModel):
     """자녀 사주 등록 요청. 생년월일시는 계산에만 쓰고 저장·로그하지 않는다."""
-    year: int = Field(ge=1900, le=2100)  # 실제 지원 범위(1962~2050)는 만세력 모듈이 검사. 여기선 과대 정수만 차단
+    year: int = Field(ge=1900, le=2100)  # 실제 지원 범위(1950~2050)는 만세력 모듈이 검사. 여기선 과대 정수만 차단
     month: int = Field(ge=1, le=12)
     day: int = Field(ge=1, le=31)
     is_lunar: bool = False
@@ -109,6 +109,20 @@ class SajuDetailCreate(BaseModel):
         if not v:
             raise ValueError("국외 이전에 동의해야 AI 해설을 열 수 있어요.")
         return v
+
+
+class SajuFeedbackCreate(BaseModel):
+    """기질 노트 피드백. 자유 입력은 받지 않는다(개인정보가 섞이지 않게)."""
+    target: Literal["note", "detail"] = "note"
+    rating: Literal["helpful", "uncomfortable"]
+    reasons: list[Literal["expression", "not_fit", "hard_to_understand"]] = Field(default_factory=list, max_length=3)
+
+    @model_validator(mode="after")
+    def reasons_only_when_uncomfortable(self) -> "SajuFeedbackCreate":
+        if self.rating == "helpful":
+            self.reasons = []
+        self.reasons = sorted(set(self.reasons))
+        return self
 
 
 class SajuCreateResult(BaseModel):

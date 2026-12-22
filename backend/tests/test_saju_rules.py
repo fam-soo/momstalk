@@ -185,3 +185,20 @@ def test_hint_display_text_in_response():
     hints = to_response(p).survey_hints
     assert hints[0].display_text == "체계적인 확인이 있으면 편하게 느낄 수 있어요" and hints[0].value == "가끔관리필요"
     assert hints[1].display_text is None
+
+
+def test_method_by_school_covers_all_traits_and_is_safe():
+    by_school = RULES["method_by_school"]
+    assert set(by_school) == set(RULES["traits"])
+    for k, levels in by_school.items():
+        assert set(levels) == {"preschool", "middle", "high"}, k
+        for text in levels.values():
+            assert text and find_banned_expressions(text) == [], (k, text)
+
+
+def test_trait_view_uses_school_method_and_falls_back():
+    from app.services.saju.ruleset import Trait
+    t = Trait("편인", "primary", 0.4, ())
+    assert trait_view(t, RULES, "middle")["method"] == RULES["method_by_school"]["편인"]["middle"]
+    assert trait_view(t, RULES, "elementary")["method"] == RULES["traits"]["편인"]["method"]  # 초등은 기본 문구
+    assert trait_view(t, RULES, None)["method"] == RULES["traits"]["편인"]["method"]

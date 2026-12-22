@@ -27,7 +27,7 @@ from app.api.deps import get_current_user  # noqa: E402
 from app.api.v1 import saju as saju_api  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.db import get_service_db  # noqa: E402
-from app.models.service_models import AcademyReview, Base, ChildSajuProfile, User, UserChild  # noqa: E402
+from app.models.service_models import AcademyReview, Base, ChildSajuProfile, SajuFeedback, User, UserChild  # noqa: E402
 
 
 @compiles(JSONB, "sqlite")
@@ -46,7 +46,8 @@ async def env(monkeypatch):
                                  connect_args={"check_same_thread": False})
     async with engine.begin() as conn:
         await conn.run_sync(lambda c: Base.metadata.create_all(
-            c, tables=[User.__table__, UserChild.__table__, ChildSajuProfile.__table__, AcademyReview.__table__]))
+            c, tables=[User.__table__, UserChild.__table__, ChildSajuProfile.__table__, AcademyReview.__table__,
+                     SajuFeedback.__table__]))
     Session = async_sessionmaker(engine, expire_on_commit=False)
     async with Session() as s:
         owner, other = User(member_grade="member"), User(member_grade="member")
@@ -394,3 +395,36 @@ async def test_detail_in_progress_reservation_is_409(env, gemini):
         await s.commit()
     resp = await env.client.post(DETAIL.format(env.child_id), json={"agree_overseas_transfer": True})
     assert resp.status_code == 409 and gemini.calls == []
+
+
+
+# ---------- 피드백 ----------
+
+FEEDBACK = "/api/v1/saju/children/{}/feedback"
+
+
+async def test_feedback_saves_only_version_and_trait_keys(env):
+    assert (await env.client.post(FEEDBACK.format(env.child_id), json={"rating": "helpful"})).status_code == 404  # 노트 없음
+    await env.client.post(BASE.format(env.child_id), json=SOLAR_WITH_TIME)
+    resp = await env.client.post(FEEDBACK.format(env.child_id),
+                                 json={"rating": "uncomfortable", "reasons": ["expression", "expression", "not_fit"]})
+    assert resp.status_code == 204
+    helpful = await env.client.post(FEEDBACK.format(env.child_id), json={"rating": "helpful", "reasons": ["not_fit"]})
+    assert helpful.status_code == 204
+    async with env.Session() as s:
+        rows = (await s.execute(select(SajuFeedback).order_by(SajuFeedback.id))).scalars().all()
+        profile = (await s.execute(select(ChildSajuProfile))).scalar_one()
+    assert rows[0].reasons == ["expression", "not_fit"] and rows[0].target == "note"
+    assert rows[1].reasons is None  # 도움됐어요는 사유를 버린다
+    assert rows[0].trait_keys == [t["ten_god"] for t in profile.trait_candidates]
+    assert not hasattr(rows[0], "child_id") and not hasattr(rows[0], "user_id")  # 계정·자녀와 연결하지 않음
+
+
+async def test_feedback_rejects_unknown_values_and_other_child(env):
+    await env.client.post(BASE.format(env.child_id), json=SOLAR_WITH_TIME)
+    assert (await env.client.post(FEEDBACK.format(env.child_id), json={"rating": "great"})).status_code == 422
+    assert (await env.client.post(FEEDBACK.format(env.child_id),
+                                  json={"rating": "uncomfortable", "reasons": ["free text"]})).status_code == 422
+    assert (await env.client.post(FEEDBACK.format(env.child_id),
+                                  json={"rating": "helpful", "target": "detail"})).status_code == 422  # 해설 없음
+    assert (await env.client.post(FEEDBACK.format(env.other_child_id), json={"rating": "helpful"})).status_code == 404

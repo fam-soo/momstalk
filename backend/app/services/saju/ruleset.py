@@ -89,10 +89,11 @@ def analyze(pillars: Pillars, rules: dict | None = None) -> Analysis:
     return _analyze_undetermined(pillars, rules, extra + ("E-2",))
 
 
-def trait_view(trait: Trait, rules: dict | None = None) -> dict:
-    """화면에 보여줄 성향 문구(T 규칙)와 근거 문구."""
+def trait_view(trait: Trait, rules: dict | None = None, school_type: str | None = None) -> dict:
+    """화면에 보여줄 성향 문구(T 규칙)와 근거 문구. school_type이 있으면 학교급별 학습 방식 문구를 쓴다."""
     rules = rules or load_rule_set()
     t = rules["traits"][trait.ten_god]
+    method = rules.get("method_by_school", {}).get(trait.ten_god, {}).get(school_type or "") or t["method"]
     plain = rules["plain_names"][trait.ten_god]
     template = rules["evidence_templates"][trait.role]
     return {
@@ -100,7 +101,7 @@ def trait_view(trait: Trait, rules: dict | None = None) -> dict:
         "plain_name": plain,
         "role": trait.role,
         "text": t["text"],
-        "method": t["method"],
+        "method": method,
         "fields": list(t["fields"]),
         "evidence": template.format(ten_god=trait.ten_god, plain=plain),
         "rule_ids": list(trait.rule_ids),
