@@ -1,7 +1,7 @@
 """사주 성향 노트 API 스키마 (설계: docs/SAJU_DESIGN_v0.2.md 3-2)."""
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class SajuProfileCreate(BaseModel):
@@ -17,14 +17,27 @@ class SajuProfileCreate(BaseModel):
     time_period: Optional[Literal["am", "pm", "unknown"]] = None
     province: Optional[str] = Field(default=None, max_length=10)  # 출생 시·도, None이면 서울 기준
     agree_collection: bool  # [필수] 자녀 정보 수집·이용 동의
-    is_legal_guardian: bool  # [필수] 법정대리인 확인
+    # [필수] 동의 주체 확인. 만 14세 미만은 법정대리인(guardian), 만 14세 이상은 자녀 본인(subject) 동의.
+    # 실제로 필요한 유형은 서버가 생년월일로 정하고, 보낸 consent_basis가 다르면 422.
+    consent_basis: Optional[Literal["guardian", "subject"]] = None
+    consent_confirmed: Optional[bool] = None
+    # 이전 앱(PWA 캐시) 호환: is_legal_guardian=true만 보내면 consent_basis="guardian" 확인으로 본다
+    is_legal_guardian: Optional[bool] = None
 
-    @field_validator("agree_collection", "is_legal_guardian")
+    @field_validator("agree_collection")
     @classmethod
     def must_agree(cls, v: bool) -> bool:
         if not v:
             raise ValueError("필수 동의 항목에 동의해야 성향 노트를 만들 수 있어요.")
         return v
+
+    @model_validator(mode="after")
+    def must_confirm_consent(self) -> "SajuProfileCreate":
+        if self.consent_basis is None and self.is_legal_guardian:
+            self.consent_basis, self.consent_confirmed = "guardian", True
+        if self.consent_basis is None or not self.consent_confirmed:
+            raise ValueError("필수 동의 항목에 동의해야 성향 노트를 만들 수 있어요.")
+        return self
 
 
 class SajuPillars(BaseModel):

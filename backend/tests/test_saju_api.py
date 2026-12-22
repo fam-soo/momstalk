@@ -200,12 +200,41 @@ def test_saju_enabled_for(monkeypatch):
     assert saju_enabled_for(None) is True
 
 
-async def test_child_aged_14_or_more_is_rejected_and_not_saved(env):
+async def test_child_aged_14_or_more_needs_subject_consent(env):
+    # 이전 앱처럼 법정대리인 확인만 보내면 거절하고 저장하지 않는다
     resp = await env.client.post(BASE.format(env.child_id), json={**SOLAR_WITH_TIME, "year": 2010})
-    assert resp.status_code == 422 and "14세" in resp.json()["detail"]
+    assert resp.status_code == 422 and "본인" in resp.json()["detail"]
     assert "2010" not in resp.text
     async with env.Session() as s:
         assert (await s.execute(select(ChildSajuProfile))).first() is None
+
+    ok = await env.client.post(BASE.format(env.child_id), json={
+        "year": 2010, "month": 5, "day": 15, "hour": 9, "agree_collection": True,
+        "consent_basis": "subject", "consent_confirmed": True})
+    assert ok.status_code == 200 and ok.json()["profile"] is not None
+    async with env.Session() as s:
+        row = (await s.execute(select(ChildSajuProfile))).scalar_one()
+    assert row.consent_version.endswith("-subject")
+
+
+async def test_child_under_14_needs_guardian_consent(env):
+    body = {k: v for k, v in SOLAR_WITH_TIME.items() if k != "is_legal_guardian"}
+    resp = await env.client.post(BASE.format(env.child_id), json={**body, "consent_basis": "subject", "consent_confirmed": True})
+    assert resp.status_code == 422 and "법정대리인" in resp.json()["detail"]
+
+    ok = await env.client.post(BASE.format(env.child_id), json={**body, "consent_basis": "guardian", "consent_confirmed": True})
+    assert ok.status_code == 200
+    async with env.Session() as s:
+        row = (await s.execute(select(ChildSajuProfile))).scalar_one()
+    assert row.consent_version.endswith("-guardian")
+
+
+async def test_legacy_guardian_flag_still_works_and_confirmation_is_required(env):
+    legacy = await env.client.post(BASE.format(env.child_id), json=SOLAR_WITH_TIME)
+    assert legacy.status_code == 200
+    body = {k: v for k, v in SOLAR_WITH_TIME.items() if k != "is_legal_guardian"}
+    for extra in ({}, {"consent_basis": "guardian"}, {"consent_basis": "guardian", "consent_confirmed": False}):
+        assert (await env.client.post(BASE.format(env.child_id), json={**body, **extra})).status_code == 422
 
 
 def test_age_limit_boundary():

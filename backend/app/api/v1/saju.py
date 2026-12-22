@@ -83,12 +83,13 @@ async def create_profile(
     except ManseryeokError as e:
         # 메시지에 입력값이 들어가지 않도록 만세력 모듈이 보장한다
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from None
-    if not profile_service.is_under_age_limit(req):
+    basis = profile_service.required_consent_basis(req)
+    if req.consent_basis != basis:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            detail=profile_service.AGE_LIMIT_MESSAGE)
+                            detail=profile_service.CONSENT_MISMATCH_MESSAGE[basis])
     if pillars.needs_time_period and req.time_period is None:
         return SajuCreateResult(needs_time_period=True)  # 저장하지 않음. 화면에서 오전/오후를 묻는다
-    profile = await profile_service.save_profile(db, child_id, pillars, analyze(pillars))
+    profile = await profile_service.save_profile(db, child_id, pillars, analyze(pillars), basis)
     return SajuCreateResult(needs_time_period=False, profile=profile_service.to_response(profile))
 
 
